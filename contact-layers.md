@@ -1629,7 +1629,7 @@ names), cover the four loops:
 
 | Step | Options | Who uses what today |
 |---|---|---|
-| Detection (Appendix A, 3) | the disease and the stage that is detected (Infected, Rash); a daily probability (1 / "Detection delay", 1 / "Days undetected"; a delay of 0 detects without a draw); from the onset day (the school) or the day after (the others); whether detection needs isolation on (measles mixing and risk: their "Detected" rate is off when "Isolation period" is negative; SEIR and the school detect either way); extra triggers: entering a stage (the school's Severe), onset in quarantine, and a probability at onset once tracing has started (the risk model's "Detection rate quarantine") | all four |
+| Detection (Appendix A, 3) | the disease and the stage that is detected (Infected, Rash); a daily probability (1 / "Detection delay", 1 / "Days undetected"; a delay of 0 detects without a draw); from the onset day (the school) or the day after (the others); whether detection needs isolation on (measles mixing and risk: their "Detected" rate is off when "Isolation period" is negative; SEIR detects either way, and the school unless both its quarantine and isolation periods are negative); extra triggers: entering a stage (the school's Severe), onset in quarantine, and a probability at onset once tracing has started (the risk model's "Detection rate quarantine") | all four |
 | Isolation of the detected | on or off ("Isolation period" negative: off); willingness, drawn once per run | all four |
 | Who is traced | one pass per day: every case of the day is traced first, then each agent found is acted on once (the risk model's order); scopes, each with a quarantine period: the case's contacts in the logs of chosen layers (default: every traced layer), within a window anchored at detection (SEIR) or onset (measles), each found with a probability; the case's group on a mixing layer; everyone | contacts: SEIR, mixing, risk (medium); group: risk (high), school (one group); everyone: risk (low) |
 | What happens to them | free agents in chosen stages are quarantined, those in the symptomatic stage isolated (if willing); exempt by tool name, or by any tool for the disease (SEIR); willingness drawn once per run or at each event (the school) | all four |
@@ -1637,6 +1637,8 @@ names), cover the four loops:
 
 - **One order of draws** for the contacts scope: the success draw, then the
   window, then the agent's filters (SEIR's order, so 7b keeps its results).
+  Acting on the agents found takes no draws, so tracing every case before
+  acting consumes the same stream as SEIR's case-by-case loop.
   The measles loops use other orders (measles mixing: the window first; the
   risk model: eligibility, success, window); their presets take the one
   order in 7c, where their results change anyway.
