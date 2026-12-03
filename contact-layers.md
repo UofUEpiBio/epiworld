@@ -1478,7 +1478,9 @@ distribution; `"pull"` reproduces the old one).
     removed states of the old API; #363 removed them with that API: see
     `natural-history.md`.)
   - Registered: SIS, SIR, SEIR, SISD, SIRD, SEIRD, SEIRQuarantine, SURV, and
-    the three measles models. `ModelSIRLogit` and `ModelDiffNet` take data
+    the three measles models (Phase 7: `SEIRQuarantine` leaves the registry,
+    and the measles entries become recipes, builder functions without a
+    class). `ModelSIRLogit` and `ModelDiffNet` take data
     arrays and keep their own bindings.
   - The defaults follow the wrappers' examples (epiworldjs' registry and the
     measles R package). JS slider steps are not in the core.
@@ -1596,7 +1598,28 @@ its knowledge: the disease's declaration, PEP, and validated parameters.
   (`MeaslesMixing`, `MeaslesMixingRiskQuarantine`, `MeaslesSchool`), the same
   code as the examples, so epiworldjs, the epiworldRShiny measles app and the
   measles R package's calibration share one copy instead of rebuilding it
-  each. `SEIRQuarantine` leaves the registry.
+  each. They take the same numeric arguments as today and return the same
+  kind of model: the two mixing recipes without layers (the user adds the
+  mixing layer, as with the classes), the school recipe with its one-group
+  layer built from `n` and "Contact rate" (as the class builds it).
+  `SEIRQuarantine` leaves the registry.
+- **What the removal touches**, handled in 7b (SEIR) and 7c (measles):
+  - About 45 test files build the removed classes (`tests/14*`, `17*`,
+    `18*`, `19*`, `25*`, `27`, `31a`, `39b`, `48b`, `49c`, `54c`). Those that
+    test something that stays (PEP, stage durations, hospitalizations, the
+    group history, two diseases, Short Creek) build the model from the parts,
+    through one shared test header with the same rebuild code as the
+    examples (or through the recipes); those that only covered a removed
+    loop are deleted or merged, listed in the PR with the reason (AGENTS.md).
+    `51a-model-registry.cpp` drops `SEIRQuarantine` and checks the recipes.
+  - The benchmark examples that build them (`examples/18-*`, `21-*`, `22-*`)
+    build the rebuilds instead.
+  - The docs that present the classes as current (`core-simulation-models.md`,
+    `quarantine-isolation-and-contact-tracing.md`, `sampling-contacts.md`,
+    `transmission-sampling.md`, `performance-optimization.md`, the model
+    README, `mkdocs.yml`'s class pages, the classes' diagrams) point to the
+    new docs page and the intervention; the migration guide gets a section
+    on the removed models.
 - **A plan PR first** (this section), then three phases, 7a to 7c, each with
   its wrapper ports and Codex review, in order.
 
@@ -2044,7 +2067,7 @@ that on `v1-layers` this plan is the source of truth.
 | 5 | Re-vendor only, unless a push/pull setting becomes public. |
 | epiworldRShiny (once, after the registry) | Its apps (`inst/models/shiny_*.R`) build every model through the registry and layers: networks from `agents_smallworld()` become a `layer_network()`, the `*CONN` apps a base model with a random-mixing layer (or dropped, since the base apps then cover them), renamed arguments (`transmission_prob`, `latent_period`); the measles app follows the measles port. |
 | 6 | Expected values for the new combination rule; vignettes and migration guide. |
-| 7 | 7a: `set_contact()` with a fractional weight or a parameter name, where the wrapper binds the natural history. 7b: bind the contact-tracing intervention and the statuses function; `ModelSEIRQuarantine` becomes a defunct stub naming the vignette that rebuilds it (epiworldR, epiworldpy: a vignette / docs page; epiworldjs: its registry entry goes). 7c: bind `ModelMeasles` on layers; the three measles model functions become defunct stubs naming the vignette; measles R package: vignettes rebuild the models from parts (or through the registry recipes), calibration uses the recipes, expected values statistical; epiworldjs and epiworldRShiny: the measles presets and app build from the registry recipes. |
+| 7 | 7a: `set_contact()` with a fractional weight or a parameter name, where the wrapper binds the natural history. 7b: bind the contact-tracing intervention and the statuses function; `ModelSEIRQuarantine` becomes a defunct stub naming the vignette that rebuilds it (epiworldR, epiworldpy: a vignette / docs page; epiworldjs: its registry entry goes). 7c: bind `ModelMeasles` on layers; the three measles model functions become defunct stubs naming the vignette; measles R package: vignettes rebuild the models from parts (or through the registry recipes), calibration uses the recipes, expected values statistical; epiworldjs (its population presets) and epiworldRShiny (its measles app) build the measles models from the registry recipes. |
 | Release 1.0.0 (after 7) | Release in order: epiworld 1.0.0, then epiworldR, epiworldpy, epiworldjs, then measles after epiworldR is on CRAN, then epiworldRShiny. |
 
 ### 11.6 Status
@@ -2150,8 +2173,8 @@ they still show the labeled diagrams from before #370.
 Raised on 2026-10-30, while 3d-1b (#341) was open. **Phase 7 (settled
 2026-11-16) adopted the idea**: one `ModelMeasles` on any layers, one
 contact-tracing intervention in the core instead of four copies of the loop,
-and `ModelSEIRQuarantine` becoming the SEIR disease with that intervention
-(removed and rebuilt in examples, 2026-12-03). This appendix keeps the idea's motivation and says how each of its questions was
+and the quarantine models removed, rebuilt in examples from the disease, the
+statuses, the layers and that intervention (2026-12-03). This appendix keeps the idea's motivation and says how each of its questions was
 answered (the last three on 2026-11-17).
 
 ### The idea
