@@ -1602,8 +1602,10 @@ between 0 and 1, read from a parameter at every step.
 
 - `set_contact(stage, weight)` takes a number or a parameter name, for
   stages and statuses alike.
-- **Meaning: the weight thins contacts.** A contact with an agent of weight
-  `w` happens with `w` times the probability it would have at weight 1, as
+- **Meaning: the weight thins contacts.** Weight 0 keeps today's meaning:
+  the agent is out of every layer, and a mixing layer does not count it among
+  those present. An agent of weight `w > 0` is present, and a contact with it
+  happens with `w` times the probability it would have at weight 1, as
   `SamplerMixing` does for rash today; between two agents the weights
   multiply (each agent's weight is its status's times its stage's, over its
   diseases). A thinned contact is not logged, so tracing sees only the
@@ -1627,24 +1629,41 @@ names), cover the four loops:
 
 | Step | Options | Who uses what today |
 |---|---|---|
-| Detection (Appendix A, 3) | the disease and the stage that is detected (Infected, Rash); a daily probability (1 / "Detection delay", 1 / "Days undetected"), from the day after onset; extra triggers: entering a stage (the school's Severe), onset in quarantine, and a probability at onset once tracing has started (the risk model's "Detection rate quarantine") | all four |
+| Detection (Appendix A, 3) | the disease and the stage that is detected (Infected, Rash); a daily probability (1 / "Detection delay", 1 / "Days undetected"; a delay of 0 detects without a draw); from the onset day (the school) or the day after (the others); whether detection needs isolation on (measles mixing and risk: their "Detected" rate is off when "Isolation period" is negative; SEIR and the school detect either way); extra triggers: entering a stage (the school's Severe), onset in quarantine, and a probability at onset once tracing has started (the risk model's "Detection rate quarantine") | all four |
 | Isolation of the detected | on or off ("Isolation period" negative: off); willingness, drawn once per run | all four |
-| Who is traced | scopes, each with a quarantine period: the case's contacts in the logs of chosen layers (default: every traced layer), within a window anchored at detection (SEIR) or onset (measles), each found with a probability; the case's group on a mixing layer; everyone | contacts: SEIR, mixing, risk (medium); group: risk (high), school (one group); everyone: risk (low) |
+| Who is traced | one pass per day: every case of the day is traced first, then each agent found is acted on once (the risk model's order); scopes, each with a quarantine period: the case's contacts in the logs of chosen layers (default: every traced layer), within a window anchored at detection (SEIR) or onset (measles), each found with a probability; the case's group on a mixing layer; everyone | contacts: SEIR, mixing, risk (medium); group: risk (high), school (one group); everyone: risk (low) |
 | What happens to them | free agents in chosen stages are quarantined, those in the symptomatic stage isolated (if willing); exempt by tool name, or by any tool for the disease (SEIR); willingness drawn once per run or at each event (the school) | all four |
-| Quarantine period | per scope; an agent found by several scopes gets the first scope's (the risk levels: group, then contacts, then everyone) | the risk model's three periods; one elsewhere |
+| Quarantine period | per scope; an agent found by several scopes, or by several cases, gets the period of the highest scope in a fixed priority (the risk levels: group over contacts over everyone); a negative period means no quarantine (the risk preset maps its "negative: released the next day" to a one-day period) | the risk model's three periods; one elsewhere |
 
-- The cases of each day, with the date each is considered infectious, are
-  the intervention's output: `InterventionMeaslesPEP` reads them instead of
-  `QuarantineTrigger`, which goes (7c, with the school preset).
+- **One order of draws** for the contacts scope: the success draw, then the
+  window, then the agent's filters (SEIR's order, so 7b keeps its results).
+  The measles loops use other orders (measles mixing: the window first; the
+  risk model: eligibility, success, window); their presets take the one
+  order in 7c, where their results change anyway.
+- The cases of each day -- every detection, whether or not isolation is on,
+  and the extra triggers (the school's Severe), in the order they happened,
+  with the date each is considered infectious -- are the intervention's
+  output: `InterventionMeaslesPEP` reads them instead of `QuarantineTrigger`,
+  which goes (7c, with the school preset). PEP is added after the tracing
+  intervention, so it runs after it in the step (the order of interventions,
+  Phase 4).
+- **Who is out.** The presets keep Quarantined and Isolated at contact
+  weight 0, so they leave every layer, as now. Quarantine from one layer only
+  (Appendix A: from school, households keep running) is set on the statuses
+  and layers, not the intervention: Quarantined at weight 1, and
+  `exclude_status("Quarantined")` on the school layer (Phase 4).
 - Statuses: the presets keep declaring Free, Quarantined, Isolated and
   Hospitalized; one internal helper declares them for the SEIR and measles
   presets alike. The intervention fires "Quarantined" and "Isolated", and the
   "Quarantine ends" rule reads the period the intervention set for the agent.
 - `ModelSEIRQuarantine` becomes the first preset. **Its results stay
   identical**: the intervention keeps its order of draws (success before the
-  window, detection before tracing), and that identity is 7b's test, with an
-  end-to-end test of the intervention on `ModelSEIR` plus the statuses and
-  a household and a school layer, tracing at school only.
+  window, detection before tracing). That identity is 7b's test: the preset
+  (the SEIR disease with its Severe stage, the statuses and the intervention)
+  against the histories `ModelSEIRQuarantine` gives before the change, with
+  the same seeds and layers. A second end-to-end test uses the intervention
+  on its own, on a plain SEIR disease with the statuses and a household and a
+  school layer, quarantining from school only.
 - The measles models keep their loops until 7c.
 
 **7c -- one `ModelMeasles` on any layers.**
