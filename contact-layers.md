@@ -1641,7 +1641,9 @@ between 0 and 1, read from a parameter at every step.
   which keeps the contact and scales its hazard.
 - A weight given by a parameter is read at every step, and its agents stay
   in the layers whatever its value (a value of 0 thins every contact, with no
-  draw: what `SamplerMixing` does with rash at a reduction of 1).
+  draw). `SamplerMixing` differs at a reduction of 1: it also drops the rash
+  agents from its contact rate's denominator; that is one of 7c's changes in
+  results.
   `set_contact_reduction(stage, param)` takes 1 minus the parameter, for
   "Rash reduction contact rate" (7c).
 - Every generic sampler applies it: mixing between groups and within groups,
