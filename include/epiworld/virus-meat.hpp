@@ -306,6 +306,11 @@ inline void Virus::set_contact(int s, std::string param)
     nh_edit().set_contact(s, std::move(param));
 }
 
+inline void Virus::set_contact_reduction(int s, std::string param)
+{
+    nh_edit().set_contact_reduction(s, std::move(param));
+}
+
 inline TransitionRef Virus::infection(
     Nodes from, int to, Value per_contact
 )

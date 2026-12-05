@@ -4514,7 +4514,12 @@ protected:
     std::vector< std::string > stage_labels;
     std::vector< unsigned int > stage_flags;
     std::vector< epiworld_double > stage_contact; ///< 1 for a parameter (see set_contact())
-    std::vector< std::optional< ParamRef > > stage_contact_ref; ///< The parameter, if any
+    /// A stage weight read from a parameter: the value, or 1 minus it
+    struct ContactParam {
+        ParamRef ref;
+        bool reduction;
+    };
+    std::vector< std::optional< ContactParam > > stage_contact_ref; ///< The parameter, if any
     std::vector< Transition > transitions;
 
     // Derived by finalize()
@@ -4564,6 +4569,13 @@ public:
         set_contact(s, std::string(param));
     }
 
+    /**
+     * @brief Contact weight of a stage, 1 minus the model parameter `param`
+     * (a reduction of contacts, such as measles' "Rash reduction contact
+     * rate"), read at every step as `set_contact(s, param)` reads it.
+     */
+    void set_contact_reduction(int s, std::string param);
+
     /// The stage's weight in `model` now (reads the parameter, if it has
     /// one; throws if it is outside `[0, 1]`).
     epiworld_double contact_weight(int s, const Model & model) const;
@@ -4596,7 +4608,14 @@ public:
     std::string get_contact_param(int s) const
     {
         const auto & ref = stage_contact_ref.at(s);
-        return ref ? ref->name() : std::string();
+        return ref ? ref->ref.name() : std::string();
+    }
+    /// Whether the stage's weight is 1 minus its parameter
+    /// (`set_contact_reduction()`)
+    bool is_contact_reduction(int s) const
+    {
+        const auto & ref = stage_contact_ref.at(s);
+        return ref && ref->reduction;
     }
 
     /// The stage's id, by label (throws if absent).
@@ -5127,6 +5146,7 @@ public:
     void set_contact(int s, epiworld_double weight);
     void set_contact(int s, std::string param);
     void set_contact(int s, const char * param) { set_contact(s, std::string(param)); }
+    void set_contact_reduction(int s, std::string param);
     TransitionRef infection(Nodes from, int to, Value per_contact);
     TransitionRef rate(Nodes from, int to, Value daily_probability);
     TransitionRef after(int from, int to, Duration d);
@@ -21448,6 +21468,11 @@ inline void Virus::set_contact(int s, std::string param)
     nh_edit().set_contact(s, std::move(param));
 }
 
+inline void Virus::set_contact_reduction(int s, std::string param)
+{
+    nh_edit().set_contact_reduction(s, std::move(param));
+}
+
 inline TransitionRef Virus::infection(
     Nodes from, int to, Value per_contact
 )
@@ -24027,7 +24052,13 @@ inline void NaturalHistory::set_contact(int s, std::string param)
 
     // Present: the weight is read at every step (see contact_weight())
     stage_contact[s] = 1.0;
-    stage_contact_ref[s].emplace(std::move(param));
+    stage_contact_ref[s] = ContactParam{ParamRef(std::move(param)), false};
+}
+
+inline void NaturalHistory::set_contact_reduction(int s, std::string param)
+{
+    set_contact(s, std::move(param));
+    stage_contact_ref[s]->reduction = true;
 }
 
 inline epiworld_double NaturalHistory::contact_weight(
@@ -24039,12 +24070,14 @@ inline epiworld_double NaturalHistory::contact_weight(
     if (!ref)
         return stage_contact.at(s);
 
-    const epiworld_double w = (*ref)(model);
+    const epiworld_double value = ref->ref(model);
+    const epiworld_double w = ref->reduction ? (1.0 - value) : value;
     if (!(w >= 0.0) || (w > 1.0))
         throw std::range_error(
             "The contact weight of stage \"" + stage_labels[s] + "\" of \"" +
-            name + "\" is the parameter \"" + ref->name() + "\", whose value "
-            "is " + std::to_string(w) + ", and a weight is between 0 and 1."
+            name + "\" is " + (ref->reduction ? "1 minus " : "") +
+            "the parameter \"" + ref->ref.name() + "\", whose value is " +
+            std::to_string(value) + ", and a weight is between 0 and 1."
         );
 
     return w;
@@ -24176,8 +24209,12 @@ inline bool NaturalHistory::same_structure(
         return false;
 
     for (size_t s = 0u; s < stage_labels.size(); ++s)
-        if (get_contact_param(static_cast< int >(s)) != o.get_contact_param(static_cast< int >(s)))
+    {
+        const int k = static_cast< int >(s);
+        if ((get_contact_param(k) != o.get_contact_param(k)) ||
+            (is_contact_reduction(k) != o.is_contact_reduction(k)))
             return false;
+    }
 
     for (size_t k = 0u; k < transitions.size(); ++k)
     {
@@ -24691,7 +24728,8 @@ inline void Model::contact_weights_refresh(bool reset)
 inline bool Model::contact_happens(size_t a, size_t b)
 {
     const double w = state_weight[agent_state[a]] * state_weight[agent_state[b]];
-    return (w >= 1.0) || (runif() < w);
+    // A weight of 0 (a parameter that is 0 now) draws nothing either
+    return (w >= 1.0) || ((w > 0.0) && (runif() < w));
 }
 
 inline size_t Model::thin_contacts(

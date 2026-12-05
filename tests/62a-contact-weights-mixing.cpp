@@ -7,7 +7,8 @@ using namespace epiworld;
 // layer logs are the contacts that happened. With the susceptible stage of
 // weight a and the infectious stage of weight b, a contact between two agents
 // happens with probability a * b times the one it has at weight 1: the logged
-// contacts scale by a * b, across groups and within groups.
+// contacts scale by a * b, across groups and within groups, in a pull and in
+// a push.
 
 namespace {
 
@@ -16,7 +17,12 @@ constexpr int DAYS = EPI_TEST_SIZE(8, 6);
 constexpr int S = 0, I = 1;
 
 // The contacts a layer logs over the run
-size_t n_contacts(bool within, double w_susceptible, double w_infectious)
+size_t n_contacts(
+    TransmissionMode mode,
+    bool within,
+    double w_susceptible,
+    double w_infectious
+)
 {
 
     Virus v("Virus");
@@ -28,6 +34,7 @@ size_t n_contacts(bool within, double w_susceptible, double w_infectious)
 
     Model model(N);
     model.verbose_off();
+    model.set_transmission_mode(mode);
     model.add_virus(v, assign::counts({{I, N / 2u}}));
 
     auto mix = layer::mixing("mix");
@@ -63,10 +70,12 @@ size_t n_contacts(bool within, double w_susceptible, double w_infectious)
 
 EPIWORLD_TEST_CASE("Fractional contact weights thin a mixing layer", "[contact-weights]") {
 
+    for (auto mode : {TransmissionMode::pull, TransmissionMode::push})
     for (bool within : {false, true})
     {
 
-        const double all = static_cast< double >(n_contacts(within, 1.0, 1.0));
+        const double all =
+            static_cast< double >(n_contacts(mode, within, 1.0, 1.0));
         REQUIRE(all > 1000.0);
 
         // One stage thinned, the other, and both (they multiply)
@@ -75,7 +84,7 @@ EPIWORLD_TEST_CASE("Fractional contact weights thin a mixing layer", "[contact-w
         })
         {
             const double thinned =
-                static_cast< double >(n_contacts(within, w.first, w.second));
+                static_cast< double >(n_contacts(mode, within, w.first, w.second));
             REQUIRE_THAT(
                 thinned / all,
                 Catch::Matchers::WithinRel(w.first * w.second, 0.1)
@@ -83,7 +92,7 @@ EPIWORLD_TEST_CASE("Fractional contact weights thin a mixing layer", "[contact-w
         }
 
         // Weight 0 is not a tiny weight: the agents are out of every layer
-        REQUIRE(n_contacts(within, 1.0, 0.0) == 0u);
+        REQUIRE(n_contacts(mode, within, 1.0, 0.0) == 0u);
 
     }
 

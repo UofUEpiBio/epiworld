@@ -275,7 +275,12 @@ protected:
     std::vector< std::string > stage_labels;
     std::vector< unsigned int > stage_flags;
     std::vector< epiworld_double > stage_contact; ///< 1 for a parameter (see set_contact())
-    std::vector< std::optional< ParamRef > > stage_contact_ref; ///< The parameter, if any
+    /// A stage weight read from a parameter: the value, or 1 minus it
+    struct ContactParam {
+        ParamRef ref;
+        bool reduction;
+    };
+    std::vector< std::optional< ContactParam > > stage_contact_ref; ///< The parameter, if any
     std::vector< Transition > transitions;
 
     // Derived by finalize()
@@ -325,6 +330,13 @@ public:
         set_contact(s, std::string(param));
     }
 
+    /**
+     * @brief Contact weight of a stage, 1 minus the model parameter `param`
+     * (a reduction of contacts, such as measles' "Rash reduction contact
+     * rate"), read at every step as `set_contact(s, param)` reads it.
+     */
+    void set_contact_reduction(int s, std::string param);
+
     /// The stage's weight in `model` now (reads the parameter, if it has
     /// one; throws if it is outside `[0, 1]`).
     epiworld_double contact_weight(int s, const Model & model) const;
@@ -357,7 +369,14 @@ public:
     std::string get_contact_param(int s) const
     {
         const auto & ref = stage_contact_ref.at(s);
-        return ref ? ref->name() : std::string();
+        return ref ? ref->ref.name() : std::string();
+    }
+    /// Whether the stage's weight is 1 minus its parameter
+    /// (`set_contact_reduction()`)
+    bool is_contact_reduction(int s) const
+    {
+        const auto & ref = stage_contact_ref.at(s);
+        return ref && ref->reduction;
     }
 
     /// The stage's id, by label (throws if absent).

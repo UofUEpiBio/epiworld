@@ -286,7 +286,8 @@ inline void Model::contact_weights_refresh(bool reset)
 inline bool Model::contact_happens(size_t a, size_t b)
 {
     const double w = state_weight[agent_state[a]] * state_weight[agent_state[b]];
-    return (w >= 1.0) || (runif() < w);
+    // A weight of 0 (a parameter that is 0 now) draws nothing either
+    return (w >= 1.0) || ((w > 0.0) && (runif() < w));
 }
 
 inline size_t Model::thin_contacts(

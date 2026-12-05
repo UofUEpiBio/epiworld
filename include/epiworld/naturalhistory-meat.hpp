@@ -342,7 +342,13 @@ inline void NaturalHistory::set_contact(int s, std::string param)
 
     // Present: the weight is read at every step (see contact_weight())
     stage_contact[s] = 1.0;
-    stage_contact_ref[s].emplace(std::move(param));
+    stage_contact_ref[s] = ContactParam{ParamRef(std::move(param)), false};
+}
+
+inline void NaturalHistory::set_contact_reduction(int s, std::string param)
+{
+    set_contact(s, std::move(param));
+    stage_contact_ref[s]->reduction = true;
 }
 
 inline epiworld_double NaturalHistory::contact_weight(
@@ -354,12 +360,14 @@ inline epiworld_double NaturalHistory::contact_weight(
     if (!ref)
         return stage_contact.at(s);
 
-    const epiworld_double w = (*ref)(model);
+    const epiworld_double value = ref->ref(model);
+    const epiworld_double w = ref->reduction ? (1.0 - value) : value;
     if (!(w >= 0.0) || (w > 1.0))
         throw std::range_error(
             "The contact weight of stage \"" + stage_labels[s] + "\" of \"" +
-            name + "\" is the parameter \"" + ref->name() + "\", whose value "
-            "is " + std::to_string(w) + ", and a weight is between 0 and 1."
+            name + "\" is " + (ref->reduction ? "1 minus " : "") +
+            "the parameter \"" + ref->ref.name() + "\", whose value is " +
+            std::to_string(value) + ", and a weight is between 0 and 1."
         );
 
     return w;
@@ -491,8 +499,12 @@ inline bool NaturalHistory::same_structure(
         return false;
 
     for (size_t s = 0u; s < stage_labels.size(); ++s)
-        if (get_contact_param(static_cast< int >(s)) != o.get_contact_param(static_cast< int >(s)))
+    {
+        const int k = static_cast< int >(s);
+        if ((get_contact_param(k) != o.get_contact_param(k)) ||
+            (is_contact_reduction(k) != o.is_contact_reduction(k)))
             return false;
+    }
 
     for (size_t k = 0u; k < transitions.size(); ++k)
     {

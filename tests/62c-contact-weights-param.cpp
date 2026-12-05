@@ -11,6 +11,9 @@ using namespace epiworld;
 // agents stay in the layer. A thinned contact is not logged, so the layer's
 // log (contact tracing) holds the contacts that happened.
 //
+// `set_contact_reduction()` makes the weight 1 minus the parameter: 0.75 there
+// gives the same run as a weight of 0.25.
+//
 // Weights outside [0, 1] are rejected: a number when it is set, a parameter
 // when the model reads it.
 
@@ -82,6 +85,24 @@ EPIWORLD_TEST_CASE("A contact weight given by a parameter", "[contact-weights]")
     for (const auto & a : model.get_agents())
         n_infected += (a.get_virus() != nullptr) ? 1u : 0u;
     REQUIRE(n_infected == N / 2u);
+
+    // 1 minus the parameter: the same contacts as the weight it gives
+    auto contacts = [](Virus x, double value) {
+        Model m = make_model(std::move(x), value);
+        auto & layer = m.get_layer_as< layer::Mixing >("random mixing");
+        layer.enable_tracing(10000u);
+        m.run(4, 7);
+        size_t n = 0u;
+        for (size_t a = 0u; a < N; ++a)
+            n += layer.get_tracing().get_n_contacts(a);
+        return n;
+    };
+    Virus reduced = make_virus();
+    reduced.set_contact_reduction(I, "Infectious contact");
+    REQUIRE(reduced.get_natural_history()->is_contact_reduction(I));
+    const size_t n_reduced = contacts(reduced, 0.75);
+    REQUIRE(n_reduced > 0u);
+    REQUIRE(n_reduced == contacts(v, 0.25));
 
     // A number outside [0, 1] is rejected where it is set
     Virus bad = make_virus();
