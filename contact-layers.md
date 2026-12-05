@@ -480,7 +480,9 @@ capacity. Open:
   so a helper can share the iteration but not the draw. Extract a policy object
   (layers to read, per-layer success and window, action) only after the Phase 3
   port shows what is common; "tracing at school and in the community" in one
-  model is the first real second user.
+  model is the first real second user. Phase 7b extracts it: one
+  contact-tracing intervention in the core, with its scopes and options
+  (Section 6).
 - **Per-layer actions** (quarantine from school only, keep household) need the
   per-layer participation of D2. Tracing with per-layer success rates works
   without it; D2 widens what the traced agents can be made to do.
@@ -1476,7 +1478,9 @@ distribution; `"pull"` reproduces the old one).
     removed states of the old API; #363 removed them with that API: see
     `natural-history.md`.)
   - Registered: SIS, SIR, SEIR, SISD, SIRD, SEIRD, SEIRQuarantine, SURV, and
-    the three measles models. `ModelSIRLogit` and `ModelDiffNet` take data
+    the three measles models (Phase 7: `SEIRQuarantine` leaves the registry,
+    and the measles entries become recipes, builder functions without a
+    class). `ModelSIRLogit` and `ModelDiffNet` take data
     arrays and keep their own bindings.
   - The defaults follow the wrappers' examples (epiworldjs' registry and the
     measles R package). JS slider steps are not in the core.
@@ -1569,7 +1573,7 @@ As built, in two PRs:
   (`dpois()`, `dgenint()`, `gen_int_mean()`, `log_factorial()`) move there
   too. `docs/impl/math-functions.md` derives `log1m()`; test 61a checks it.
 
-### Phase 7 -- measles as presets (the final step before 1.0.0; settled 2026-11-16)
+### Phase 7 -- measles from building blocks (the final step before 1.0.0; settled 2026-11-16, split 2026-12-03)
 
 With the natural history and several diseases, the measles disease is about
 90 lines of declarations (`measles_build()`). What remains measles-specific
@@ -1577,52 +1581,161 @@ code is mostly engine work the core can do, plus what only measles has.
 Phase 7 moves the first into the core, so that the measles library keeps only
 its knowledge: the disease's declaration, PEP, and validated parameters.
 
+**Decisions (2026-12-03).**
+
+- **The models go; examples show how to rebuild them** (revised the same
+  day: thin presets were considered and dropped). `ModelSEIRQuarantine` (7b)
+  and `ModelMeaslesMixing`, `ModelMeaslesMixingRiskQuarantine` and
+  `ModelMeaslesSchool` (7c) are removed. Each is rebuilt from the parts --
+  the disease, the statuses, the layers and the contact-tracing
+  intervention -- in an `examples/` program and in a docs page
+  (`docs/impl/quarantine-models.md`, linked from the migration guide), and
+  the wrappers turn them into defunct stubs naming that page and their own
+  vignette. One way to build a model: the plain model plus parts, as the
+  consolidation did for the mixing models.
+- **The registry keeps the measles recipes, not the SEIR one.** The measles
+  library registers builder functions (no classes) named as today
+  (`MeaslesMixing`, `MeaslesMixingRiskQuarantine`, `MeaslesSchool`), the same
+  code as the examples, so epiworldjs, the epiworldRShiny measles app and the
+  measles R package's calibration share one copy instead of rebuilding it
+  each. They take the same numeric arguments as today and return the same
+  kind of model: the two mixing recipes without layers (the user adds the
+  mixing layer, as with the classes), the school recipe with its one-group
+  layer built from `n` and "Contact rate" (as the class builds it).
+  `SEIRQuarantine` leaves the registry.
+- **What the removal touches**, handled in 7b (SEIR) and 7c (measles):
+  - About 45 test files build the removed classes (`tests/14*`, `17*`,
+    `18*`, `19*`, `25*`, `27`, `31a`, `39b`, `48b`, `49c`, `54c`). Those that
+    test something that stays (PEP, stage durations, hospitalizations, the
+    group history, two diseases, Short Creek) build the model from the parts,
+    through one shared test header with the same rebuild code as the
+    examples (or through the recipes); those that only covered a removed
+    loop are deleted or merged, listed in the PR with the reason (AGENTS.md).
+    `51a-model-registry.cpp` drops `SEIRQuarantine` and checks the recipes.
+  - The benchmark examples that build them (`examples/18-*`, `21-*`, `22-*`)
+    build the rebuilds instead.
+  - The docs that present the classes as current (`core-simulation-models.md`,
+    `quarantine-isolation-and-contact-tracing.md`, `sampling-contacts.md`,
+    `transmission-sampling.md`, `performance-optimization.md`, the model
+    README, `mkdocs.yml`'s class pages, the classes' diagrams) point to the
+    new docs page and the intervention; the migration guide gets a section
+    on the removed models.
+- **A plan PR first** (this section), then three phases, 7a to 7c, each with
+  its wrapper ports and Codex review, in order.
+
+**7a -- fractional contact weights.** A stage's contact weight
+(`Virus::set_contact()`) is 0 or 1 today (`NaturalHistory::set_contact()`
+refuses the rest). The measles "Rash reduction contact rate" needs a weight
+between 0 and 1, read from a parameter at every step.
+
+- `set_contact(stage, weight)` takes a number or a parameter name, for
+  stages and statuses alike.
+- **Meaning: the weight thins contacts.** Weight 0 keeps today's meaning:
+  the agent is out of every layer, and a mixing layer does not count it among
+  those present. An agent of weight `w > 0` is present, and a contact with it
+  happens with `w` times the probability it would have at weight 1, as
+  `SamplerMixing` does for rash today; between two agents the weights
+  multiply (each agent's weight is its status's times its stage's, over its
+  diseases). A thinned contact is not logged, so tracing sees only the
+  contacts that happened. This is not the layer weight (`set_weight()`),
+  which keeps the contact and scales its hazard.
+- Every generic sampler applies it: mixing between groups and within groups,
+  networks, pull and push. Weights 0 and 1 keep today's draws, so every
+  registered model gives identical results (the test, with one end-to-end
+  test of a fractional weight on a mixing layer and on a network: the number
+  of contacts with the weighted stage scales by `w`).
+- The samplers' hot path changes, so 7a gets a benchmark rerun (stage `7a`);
+  no regression above 10% is expected, since weight 1 is a branch skipped.
+
+**7b -- one contact-tracing intervention in the core.** The quarantine
+process is written four times (`ModelSEIRQuarantine`, `ModelMeaslesMixing`,
+`ModelMeaslesMixingRiskQuarantine`, `ModelMeaslesSchool`). It becomes one
+global event, provisionally `InterventionContactTracing` (`ContactTracing`
+is the layers' log), in `include/epiworld/globalevents/`. Its options, each
+a number or a model parameter's name (so each example keeps its parameter
+names), cover the four loops:
+
+| Step | Options | Who uses what today |
+|---|---|---|
+| Detection (Appendix A, 3) | the disease and the stage that is detected (Infected, Rash); a daily probability (1 / "Detection delay", 1 / "Days undetected"; a delay of 0 detects without a draw); from the onset day (the school) or the day after (the others); whether detection needs isolation on (measles mixing and risk: their "Detected" rate is off when "Isolation period" is negative; SEIR detects either way, and the school unless both its quarantine and isolation periods are negative); extra triggers: entering a stage (the school's Severe), onset in quarantine, and a probability at onset once tracing has started (the risk model's "Detection rate quarantine") | all four |
+| Isolation of the detected | on or off ("Isolation period" negative: off); willingness, drawn once per run | all four |
+| Who is traced | one pass per day: every case of the day is traced first, then each agent found is acted on once (the risk model's order); scopes, each with a quarantine period: the case's contacts in the logs of chosen layers (default: every traced layer), within a window anchored at detection (SEIR) or onset (measles), each found with a probability; the case's group on a mixing layer; everyone | contacts: SEIR, mixing, risk (medium); group: risk (high), school (one group); everyone: risk (low) |
+| What happens to them | free agents in chosen stages are quarantined, those in the symptomatic stage isolated (if willing); exempt by tool name, or by any tool for the disease (SEIR); willingness drawn once per run or at each event (the school) | all four |
+| Quarantine period | per scope; an agent found by several scopes, or by several cases, gets the period of the highest scope in a fixed priority (the risk levels: group over contacts over everyone); a negative period means no quarantine (the risk model's rebuild maps its "negative: released the next day" to a one-day period) | the risk model's three periods; one elsewhere |
+
+- **One order of draws** for the contacts scope: the success draw, then the
+  window, then the agent's filters (SEIR's order, so 7b keeps its results).
+  Acting on the agents found takes no draws, so tracing every case before
+  acting consumes the same stream as SEIR's case-by-case loop.
+  The measles loops use other orders (measles mixing: the window first; the
+  risk model: eligibility, success, window); their rebuilt versions take
+  the one order in 7c, where their results change anyway.
+- The cases of each day -- every detection, whether or not isolation is on,
+  and the extra triggers (the school's Severe), in the order they happened,
+  with the date each is considered infectious -- are the intervention's
+  output: `InterventionMeaslesPEP` reads them instead of `QuarantineTrigger`,
+  which goes (7c, with the school model). PEP is added after the tracing
+  intervention, so it runs after it in the step (the order of interventions,
+  Phase 4).
+- **Who is out.** The examples keep Quarantined and Isolated at contact
+  weight 0, so they leave every layer, as now. Quarantine from one layer only
+  (Appendix A: from school, households keep running) is set on the statuses
+  and layers, not the intervention: Quarantined at weight 1, and
+  `exclude_status("Quarantined")` on the school layer (Phase 4).
+- **Statuses as a building block.** A public function returns the
+  public-health statuses (Free, Quarantined, Isolated, Hospitalized) with
+  their rules (quarantine ends, isolation ends a period after the onset of a
+  given stage of a given disease, onset in quarantine, admission and
+  discharge), for `set_statuses()`; `ModelMeasles` and the examples use it,
+  so rebuilding a quarantine model takes a few lines. The intervention fires "Quarantined" and "Isolated", and the
+  "Quarantine ends" rule reads the period the intervention set for the agent.
+- **`ModelSEIRQuarantine` goes, and its rebuild gives identical results**:
+  the intervention keeps its order of draws (success before the window,
+  detection before tracing). That identity is 7b's test: the rebuild (the
+  SEIR disease with its Severe stage, the statuses and the intervention, as
+  in the example) against histories recorded from `ModelSEIRQuarantine`
+  before its removal, with the same seeds and layers. A second end-to-end test uses the intervention
+  on its own, on a plain SEIR disease with the statuses and a household and a
+  school layer, quarantining from school only.
+- The measles models keep their loops until 7c.
+
+**7c -- one `ModelMeasles` on any layers.**
+
 - **The generic sampler replaces `SamplerMixing`** (the consolidation settled
-  on 2026-10-28). The measles models keep their own sampler only because the
-  generic one had no reduced contact rate for an infectious stage. With the
-  stage contact weights (`set_contact()`, NH-2) and Phase 4's participation,
-  "Rash reduction contact rate" becomes the weight of Rash (1 minus the
-  parameter), and the isolated get none, as now. Then:
-  - `ModelMeaslesMixing` and `ModelMeaslesSchool` become one `ModelMeasles`
-    on any layers: a mixing layer for mixing, a network for a network model,
-    both for both. The school model is `ModelMeasles` with a one-group mixing
-    layer and a contact rate.
-  - `samplermixing.hpp` (about 400 lines) and `measles_mixing_layer()`'s
-    one-layer restriction go.
-  - Contacts are then distinct (D9), so results change. The checks are
-    statistical (R0, transition rates, final size), as for the consolidated
-    SEIR models; the hazard-vs-roulette comparison of 2026-10-20 found the
-    measles final size unchanged by the infection rule.
-- **One contact-tracing intervention in the core.** The quarantine process
-  is written four times (`ModelSEIRQuarantine`, `ModelMeaslesMixing`,
-  `ModelMeaslesMixingRiskQuarantine`, `ModelMeaslesSchool`): from each
-  detected agent, its logged contacts within a window, found with a
-  probability, skipping the exempt (by tool name) and the unwilling, then
-  quarantined (or isolated if already symptomatic). It becomes one core
-  intervention on the layers' tracing logs (3c-1), with the window, the
-  success probability, the exemptions, the willingness and the stage that
-  isolates instead as options. The risk model's levels (the quarantine period
-  by risk) and the school's whole-group quarantine are options or small
-  policies on top of it, not copies of the loop. `ModelSEIRQuarantine`
-  becomes `ModelSEIR` with that intervention.
-- **What measles keeps:** the disease's declaration and its links to the
-  statuses (a function any model can call, so measles can be added to a
-  model with other diseases), `InterventionMeaslesPEP` (the MMR and IG
-  windows, the IG half-life, the exposure dating and cohort of #253), the
-  registered presets, and, in the R package, the parameter table with
+  on 2026-10-28): "Rash reduction contact rate" becomes Rash's contact
+  weight (1 minus the parameter, 7a), and the quarantined and isolated get
+  none, as now. `samplermixing.hpp` (about 400 lines) and
+  `measles_mixing_layer()`'s one-layer restriction (and its refusal of
+  excluded statuses and layer targets, Phase 4) go.
+- **`ModelMeasles` becomes a public model**: the disease, its statuses and
+  their links, on any layers -- a mixing layer, a network, both. The three
+  measles models go; the examples, the docs page and the registry recipes
+  rebuild them from `ModelMeasles` and the 7b intervention: the mixing model
+  (contacts scope), the risk-quarantine model (group, contacts, everyone,
+  with the three periods), the school (group scope on its one-group layer,
+  willingness at each event, Severe as a trigger, PEP reading the cases).
+- The measles disease stays a function any model can call (so measles can be
+  added to a model with other diseases), with `InterventionMeaslesPEP`, the
+  registry recipes, and, in the R package, the parameter table with
   sources, the Short Creek data, calibration and the vignettes.
-- **When.** Last, and in 1.0.0: it needs Phase 4's participation, and it
-  changes the measles results, so it follows the combination rule (Phase 6).
-  The measles expected values are then updated once for both changes, and the
-  release waits for it. The migration guide covers the removed models.
-- Tests (end-to-end):
-  - `ModelMeasles` on a mixing layer against today's `ModelMeaslesMixing`:
-    final size, R0 and the stage durations agree statistically; the same
-    model on a network and on both layers runs.
-  - The tracing intervention reproduces each removed loop's behavior on the
-    same layer (who is quarantined, by day), given the same draws where the
-    order allows, statistically otherwise.
-  - Measles plus a second disease in one model, with PEP.
+- **Results change** (contacts are distinct, D9, and drawn by the generic
+  sampler; Phase 6 changed the combination rule), and the measles expected
+  values are updated once for both. The PR measures the old models and
+  their rebuilds side by side (final size, R0, stage durations, the quarantined and isolated
+  by day, over many replicates) and reports it; the 2026-10-20 comparison
+  found the measles final size unchanged by the infection rule.
+- Tests (end-to-end): `ModelMeasles` on a mixing layer, a network and both
+  runs, with the final size, R0 and the stage durations against recorded
+  values; each rebuild's tracing (who is quarantined, by day) on a small
+  layer with draws that fix it; measles plus a second disease in one model,
+  with PEP.
+
+**When.** Last, and in 1.0.0: it needs Phase 4's participation, and it
+changes the measles results, so it follows the combination rule (Phase 6).
+The release waits for 7c and its ports. The migration guide covers the new
+pieces (the intervention, the statuses function, `ModelMeasles` on layers),
+links the docs page that rebuilds each removed model, and the measles
+results.
 
 ### Release 1.0.0 -- after Phase 7
 
@@ -1726,7 +1839,7 @@ exercise the network layer, the queue, and the single-layer path that every
 | Phase 4 | each merge | if participation replaces `set_infectious_states()` | cost per step of the participation checks |
 | Phase 5 | its merge | none | no change (push for mixing layers; the scenarios have none) |
 | Phase 6 | its merge | none | the combination rule changes the draws: attack rates are checked against the other engines, and `epiworld-v1` gets calibration factors only if it leaves the agreement the others meet; time per step of independent exposures (Phase 0: about 4 ns per contact) |
-| Phase 7 | its merge | none (the scenarios have no measles model or tracing) | no change; measles has its own statistical checks |
+| Phase 7 | 7a's merge (7b and 7c only if they touch the shared path) | none (the scenarios have no measles model or tracing) | 7a: the cost of the contact weights on the samplers' hot path (weight 1 should cost a skipped branch); measles has its own statistical checks |
 | `master` -> `v1-layers` | a merge that touches the run loop, the queue, or networks | none | as the merged PR describes |
 | 1.0.0 | after epiworld, epiworldR and epiworldpy 1.0.0 are tagged | the swap (below) | the published comparison with the other engines |
 
@@ -1954,12 +2067,12 @@ that on `v1-layers` this plan is the source of truth.
 | 5 | Re-vendor only, unless a push/pull setting becomes public. |
 | epiworldRShiny (once, after the registry) | Its apps (`inst/models/shiny_*.R`) build every model through the registry and layers: networks from `agents_smallworld()` become a `layer_network()`, the `*CONN` apps a base model with a random-mixing layer (or dropped, since the base apps then cover them), renamed arguments (`transmission_prob`, `latent_period`); the measles app follows the measles port. |
 | 6 | Expected values for the new combination rule; vignettes and migration guide. |
-| 7 | `ModelMeaslesMixing` and `ModelMeaslesSchool` become defunct stubs naming `ModelMeasles` plus a layer; `ModelSEIRQuarantine` one naming `ModelSEIR` plus the tracing intervention; bind the intervention; measles: constructors, tests and vignettes rewritten (expected values statistical); epiworldjs and epiworldRShiny: the measles presets and app follow. |
+| 7 | 7a: `set_contact()` with a fractional weight or a parameter name, where the wrapper binds the natural history. 7b: bind the contact-tracing intervention and the statuses function; `ModelSEIRQuarantine` becomes a defunct stub naming the vignette that rebuilds it (epiworldR, epiworldpy: a vignette / docs page; epiworldjs: its registry entry goes). 7c: bind `ModelMeasles` on layers; the three measles model functions become defunct stubs naming the vignette; measles R package: vignettes rebuild the models from parts (or through the registry recipes), calibration uses the recipes, expected values statistical; epiworldjs (its population presets) and epiworldRShiny (its measles app) build the measles models from the registry recipes. |
 | Release 1.0.0 (after 7) | Release in order: epiworld 1.0.0, then epiworldR, epiworldpy, epiworldjs, then measles after epiworldR is on CRAN, then epiworldRShiny. |
 
 ### 11.6 Status
 
-Updated by every epiworld PR into `v1-layers` (last: 2026-11-16).
+Updated by every epiworld PR into `v1-layers` (last: 2026-12-03).
 
 | Step | epiworld | epiworldR | epiworldpy | epiworldjs | measles |
 |---|---|---|---|---|---|
@@ -1988,8 +2101,8 @@ Updated by every epiworld PR into `v1-layers` (last: 2026-11-16).
 | MSVC: `M_PI` (not standard) in the lognormal draw broke the Windows wheels since #363 | #376 merged | #234 merged (re-vendor) | with #46 (merged) | with NH-5c | with NH-5c |
 | Phase 4 (split into 4a-4d, Section 6) | 4a (exclusion by status per layer, closing a layer, the order of interventions; identical results for every registered model): #380 merged; benchmark rerun at #380 (stage `4a`): UofUEpiBio/epiworld-benchmark#42 merged; 4b (tools that target layers, `add_layer_target()`; identical results): #381 merged; benchmark rerun at #381 (stage `4b`; two ratios grew by more than 10%, profiled: +0.1% instructions, noise): UofUEpiBio/epiworld-benchmark#43; 4c (schedules, persistence, parameter cycles, the transit example; identical results): #383 merged; benchmark rerun at #383 (stage `4c`, reports re-rendered): UofUEpiBio/epiworld-benchmark#44 merged; 4d (the STERGM rewirer example; the `is_running()` fix): #384 merged; benchmark rerun at #384 (stage `4d`): UofUEpiBio/epiworld-benchmark#45 | 4a, 4b: #236; 4c: #237 | 4a, 4b: #48; 4c: #49 | 4a, 4b: #33 (re-vendor only); 4c: #34 (re-vendor only) | 4a, 4b: #75 (re-vendor; the measles models refuse exclusions and layer targets until Phase 7); 4c: #76 (a schedule test on the measles mixing layer) |
 | Phase 5 (push for mixing layers; one push/pull choice per step) | #386 merged; benchmark rerun at #386 (stage `5`, reports re-rendered; scenario_00 at 10,000 +6% instructions: the push loop's lambda no longer inlined, fixed in 6a): UofUEpiBio/epiworld-benchmark#46 | #238 merged (with 4d) | #50 merged (with 4d) | #35 merged (with 4d) | #76 (with 4c and 4d; the measles models keep pulling) |
-| Phase 6 (split: 6a the combination rule, 6b the layer docs and the migration guide) | 6a (independent exposures for transmission, pull and push; the push loop over a span instead of a lambda; test names that Catch2 reads as test specs, which made the suite skip 47a and four tests merged by #387, are now rejected at compile time): #388 merged; benchmark rerun at #388 (stage `6a`; attack rates within the other engines', no calibration factor; `log1p` per contact profiled, fixed in 6b): UofUEpiBio/epiworld-benchmark#47; 6b (`docs/impl/contact-layers.md`, the migration guide `docs/impl/migrating-to-1.0.md`, links from the mixing, queueing and index pages; `ContactLayer::is_source()`, so a layer type of your own can apply the mask `sample()` receives, with a test of such a layer): this PR (branch `phase-6b`) | #239 (6a) | #51 (6a) | #36 (6a) | #77 (6a) |
-| Phase 7 (measles as presets: the generic sampler, one contact-tracing intervention; the final step before 1.0.0) | not started | | | | |
+| Phase 6 (split: 6a the combination rule, 6b the layer docs and the migration guide) | 6a (independent exposures for transmission, pull and push; the push loop over a span instead of a lambda; test names that Catch2 reads as test specs, which made the suite skip 47a and four tests merged by #387, are now rejected at compile time): #388 merged; benchmark rerun at #388 (stage `6a`; attack rates within the other engines', no calibration factor; `log1p` per contact profiled, fixed in 6b): UofUEpiBio/epiworld-benchmark#47; 6b (`docs/impl/contact-layers.md`, the migration guide `docs/impl/migrating-to-1.0.md`, links from the mixing, queueing and index pages; `ContactLayer::is_source()`, so a layer type of your own can apply the mask `sample()` receives, with a test of such a layer; `epiworld::math` with its own `log1m()`, the cached hazard): #389 merged; benchmark rerun at #389 (stage `6b`; no regression): UofUEpiBio/epiworld-benchmark#48 merged | #239 (6a), #240 (6b) merged | #51 (6a), #52 (6b) merged | #36 (6a), #37 (6b; re-vendor only) merged | #77 (6a), #78 (6b; re-vendor only) merged |
+| Phase 7 (measles from building blocks: the generic sampler, one contact-tracing intervention; the final step before 1.0.0) | plan (the 7a-7c split; the quarantine models removed, rebuilt in examples and a docs page; the measles recipes stay in the registry): this PR (branch `phase-7-plan`); 7a (fractional contact weights), 7b (the contact-tracing intervention; `ModelSEIRQuarantine` removed), 7c (`ModelMeasles` on any layers; the three measles models removed): not started | | | | |
 
 epiworldRShiny (Section 6): the one port (to epiworldR and measles 1.0.0:
 layers, the registry, several diseases) is epiworldRShiny#60, merged into its
@@ -2014,19 +2127,18 @@ Stages 3d-3a (#33) and 3d-3b (#34, pin 07ed7a0d) are merged with no
 regression; at 3d-3b the 1,000,000-agent simulation ratio rose from 0.81 to
 0.91 because the 0.x run happened to be faster (the 1.0 run was faster too).
 
-**Next** (as of the date above): NH-5 is done, with its ports and a
-benchmark rerun (no regression). A two-disease benchmark scenario would need
-every engine, so the cost of several diseases stays measured with callgrind
-(#377). The epiworldRShiny port is merged. Phase 4 is split into 4a-4d;
-4a (participation), 4b (tools that target layers) and 4c (schedules,
-persistence, parameter cycles) are merged, with their benchmark reruns and
-their wrapper ports, and so is 4d (the STERGM rewirer example, and the
-`is_running()` fix). This PR is Phase 5 (push for mixing layers): results of
-models with mixing layers change in `"auto"` (same distribution), so the
-wrapper ports update tests that pin values. Then Phase 6; Phase 7 (measles as presets) is the final step before the
-1.0.0 release. The diagrams' pictures (`docs/assets/img`) are rendered
-with `make -C include/measles all` and `make -C include/epiworld/models all`
-(mermaid.ink); they still show the labeled diagrams from before #370.
+**Next** (as of the date above): Phases 4, 5 and 6 are merged, with their
+benchmark reruns and wrapper ports (6b: no regression; the wrappers
+re-vendored `7d731a63`). This PR splits Phase 7 into 7a (fractional contact
+weights), 7b (one contact-tracing intervention in the core,
+`ModelSEIRQuarantine` removed, its rebuild identical) and 7c
+(`ModelMeasles` on any layers, the three measles models removed and rebuilt
+in examples, their recipes kept in the registry; the
+measles results change once). Each goes through the usual cycle (benchmark
+rerun for 7a, wrapper ports, Codex review); then the 1.0.0 release. The
+diagrams' pictures (`docs/assets/img`) are rendered with `make -C
+include/measles all` and `make -C include/epiworld/models all` (mermaid.ink);
+they still show the labeled diagrams from before #370.
 
 ### 11.7 A benchmark rerun
 
@@ -2061,8 +2173,8 @@ with `make -C include/measles all` and `make -C include/epiworld/models all`
 Raised on 2026-10-30, while 3d-1b (#341) was open. **Phase 7 (settled
 2026-11-16) adopted the idea**: one `ModelMeasles` on any layers, one
 contact-tracing intervention in the core instead of four copies of the loop,
-and `ModelSEIRQuarantine` becoming `ModelSEIR` with that intervention. This
-appendix keeps the idea's motivation and says how each of its questions was
+and the quarantine models removed, rebuilt in examples from the disease, the
+statuses, the layers and that intervention (2026-12-03). This appendix keeps the idea's motivation and says how each of its questions was
 answered (the last three on 2026-11-17).
 
 ### The idea
@@ -2094,15 +2206,18 @@ school, then needs no new model class.
 3. **Detection lives in the tracing intervention** (settled 2026-11-17):
    detection probability and delay are its options, so a model without
    interventions has no detection parameters and the parameter belongs to the
-   policy that uses it. The cost, paid in Phase 7: the measles presets pass
-   detection to the intervention, and their parameter tables change.
+   policy that uses it. The cost, paid in Phase 7: `ModelMeasles` has no
+   detection parameters; the examples and the registry recipes pass theirs
+   (same names, so the measles parameter table keeps them) to the
+   intervention.
 4. **Results change: answered.** Phase 7 changes the measles results with
    the combination rule (Phase 6), and the expected values are updated once
    for both. The checks are statistical, with realistic parameters (the
    measles package is used for policy work).
 5. **Timing: answered.** Phase 7 is last, after Phases 4 and 6, and in
-   1.0.0. The removed models become defunct stubs naming `ModelMeasles` (or
-   `ModelSEIR`) plus the intervention.
+   1.0.0. The models are removed and rebuilt in examples from
+   `ModelMeasles` (or the SEIR disease) plus the intervention; the wrappers
+   turn them into defunct stubs naming the vignette (2026-12-03).
 6. **Names** (settled 2026-11-17): `ModelMeasles` for the disease; the
    intervention named by what it does (contact tracing, with quarantine and
    isolation as its actions), taking the layers it traces and the layers it
