@@ -4513,7 +4513,13 @@ protected:
     static uint64_t next_key();
     std::vector< std::string > stage_labels;
     std::vector< unsigned int > stage_flags;
-    std::vector< epiworld_double > stage_contact;
+    std::vector< epiworld_double > stage_contact; ///< 1 for a parameter (see set_contact())
+    /// A stage weight read from a parameter: the value, or 1 minus it
+    struct ContactParam {
+        ParamRef ref;
+        bool reduction;
+    };
+    std::vector< std::optional< ContactParam > > stage_contact_ref; ///< The parameter, if any
     std::vector< Transition > transitions;
 
     // Derived by finalize()
@@ -4537,9 +4543,42 @@ public:
     /// Adds a stage; returns its id. Flags: `stage::carrier`, `stage::infectious`.
     int add_stage(std::string label, unsigned int flags = 0u);
 
-    /// Contact weight of a stage (default 1). 0 takes its agents out of every
-    /// layer: they are not met and do not transmit.
+    /**
+     * @brief Contact weight of a stage (default 1), in `[0, 1]`.
+     * @details 0 takes its agents out of every layer: they are not met and do
+     * not transmit. A weight `w` between 0 and 1 *thins* the contacts: the
+     * agents are in the layers, and a contact with one of them happens with
+     * `w` times the probability it would have at weight 1 (between two
+     * agents the weights multiply; a thinned contact is not logged). This is
+     * not the layer's weight (`ContactLayer::set_weight()`), which keeps the
+     * contact and scales its hazard.
+     */
     void set_contact(int s, epiworld_double weight);
+
+    /**
+     * @brief Contact weight of a stage, read from the model parameter `param`
+     * at every step.
+     * @details The agents are always in the layers (a value of 0 thins every
+     * contact with them, it does not take them out as `set_contact(s, 0.0)`
+     * does). The model throws, when the weight is read, if the parameter does
+     * not exist or is outside `[0, 1]`.
+     */
+    void set_contact(int s, std::string param);
+    void set_contact(int s, const char * param)
+    {
+        set_contact(s, std::string(param));
+    }
+
+    /**
+     * @brief Contact weight of a stage, 1 minus the model parameter `param`
+     * (a reduction of contacts, such as measles' "Rash reduction contact
+     * rate"), read at every step as `set_contact(s, param)` reads it.
+     */
+    void set_contact_reduction(int s, std::string param);
+
+    /// The stage's weight in `model` now (reads the parameter, if it has
+    /// one; throws if it is outside `[0, 1]`).
+    epiworld_double contact_weight(int s, const Model & model) const;
 
     TransitionRef infection(Nodes from, int to, Value per_contact);
     TransitionRef rate(Nodes from, int to, Value daily_probability);
@@ -4555,7 +4594,29 @@ public:
 
     bool is_carrier(int s) const { return (stage_flags.at(s) & stage::carrier) != 0u; }
     bool is_infectious(int s) const { return (stage_flags.at(s) & 2u) != 0u; }
+    /// The stage's weight (1 if it is a parameter, see `get_contact_param()`)
     epiworld_double get_contact(int s) const { return stage_contact.at(s); }
+    /// Whether some stage's weight is a parameter
+    bool has_contact_param() const
+    {
+        return std::any_of(
+            stage_contact_ref.begin(), stage_contact_ref.end(),
+            [](const auto & ref) { return ref.has_value(); }
+        );
+    }
+    /// The parameter that is the stage's weight ("" if it is a number)
+    std::string get_contact_param(int s) const
+    {
+        const auto & ref = stage_contact_ref.at(s);
+        return ref ? ref->ref.name() : std::string();
+    }
+    /// Whether the stage's weight is 1 minus its parameter
+    /// (`set_contact_reduction()`)
+    bool is_contact_reduction(int s) const
+    {
+        const auto & ref = stage_contact_ref.at(s);
+        return ref && ref->reduction;
+    }
 
     /// The stage's id, by label (throws if absent).
     int stage_id(std::string_view label) const;
@@ -5083,6 +5144,9 @@ public:
     ///@{
     int add_stage(std::string label, unsigned int flags = 0u);
     void set_contact(int s, epiworld_double weight);
+    void set_contact(int s, std::string param);
+    void set_contact(int s, const char * param) { set_contact(s, std::string(param)); }
+    void set_contact_reduction(int s, std::string param);
     TransitionRef infection(Nodes from, int to, Value per_contact);
     TransitionRef rate(Nodes from, int to, Value daily_probability);
     TransitionRef after(int from, int to, Duration d);
@@ -6883,6 +6947,22 @@ protected:
     ///@}
 
     /**
+     * @name Contact weights
+     * @details The weight of a state (a cell) is its status's weight times
+     * its stages' (see `NaturalHistory::set_contact()`): 1 for the states
+     * out of every layer, which are never met. They are built at `reset()`;
+     * with a weight that is a model parameter, they are read again at every
+     * step. `contacts_thinned` is false when every weight is 1, so that the
+     * samplers skip thinning (and take no random draw for it).
+     */
+    ///@{
+    std::vector< double > state_weight;  ///< [state]
+    bool contacts_thinned = false;       ///< Some weight is below 1, or a parameter
+    bool contacts_dynamic = false;       ///< Some weight is a parameter
+    void contact_weights_refresh(bool reset);
+    ///@}
+
+    /**
      * @name Network transmission
      *
      * @details See `set_transmission_mode()` and
@@ -7651,6 +7731,24 @@ public:
     Virus * sample_virus(Agent * agent);
 
     /**
+     * @name Contact weights
+     * @brief For samplers of your own: a contact between two agents happens
+     * with the product of their contact weights (`NaturalHistory::set_contact()`;
+     * 1 for most). A sampler lists its contacts, applies this *before* logging
+     * them (a thinned contact did not happen), and the weights 0 and 1 draw
+     * nothing.
+     */
+    ///@{
+    /// Whether a contact between agents `a` and `b` happens (draws only if
+    /// their weights multiply to less than 1)
+    bool contact_happens(size_t a, size_t b);
+
+    /// Drops from `out[first:]` the contacts of `agent` that do not happen
+    /// (order kept); returns how many are left.
+    size_t thin_contacts(size_t agent, std::vector< size_t > & out, size_t first);
+    ///@}
+
+    /**
      * @name Transmission mode
      *
      * @details Stages whose only drawn exit is a default infection (no
@@ -8168,9 +8266,12 @@ public:
  * ### Who takes part: excluded statuses, closing
  *
  * An agent in a status or stage of contact weight 0 (`set_contact()`) is out
- * of every layer. `exclude_status()` takes the agents in a status out of this
- * layer only: e.g., the school layer excludes "Quarantined", while the
- * household layer keeps them. An agent out of a layer neither samples it nor is
+ * of every layer; one of a weight between 0 and 1 is present, and its
+ * contacts are thinned (`Model::thin_contacts()`: a sampler applies it before
+ * logging a contact, which did not happen if it was thinned).
+ * `exclude_status()` takes the agents in a status out of this layer only:
+ * e.g., the school layer excludes "Quarantined", while the household layer
+ * keeps them. An agent out of a layer neither samples it nor is
  * sampled through it, in both directions, and a mixing layer counts only the
  * agents present (its contact rate stays constant; within groups, the
  * probability per pair does). Who is out is the status, so the status history
@@ -8422,8 +8523,10 @@ public:
      * post-sampling callback, if there is one.
      * @details This is the layer's part of a pull. Contacts in a state flagged
      * in `exclude` (if not null) are skipped: the model passes the layer's
-     * `silent()` mask (states that transmit nothing here). Whether the contacts are able to
-     * infect (their viruses, the weight) is up to the model.
+     * `silent()` mask (states that transmit nothing here). The contacts
+     * thinned by the contact weights (`Model::contact_happens()`) are left out
+     * before they are reported. Whether the contacts are able to infect
+     * (their viruses, the weight) is up to the model.
      * @return The number of contacts appended.
      */
     virtual size_t sample(
@@ -12350,8 +12453,9 @@ inline size_t Mixing::sample(
 
     }
 
-    // Reporting the interactions, only if somebody listens
-    const size_t n_sampled = out.size() - first;
+    // Contacts thinned by the contact weights did not happen: they are not
+    // reported. Reporting the interactions, only if somebody listens
+    const size_t n_sampled = model.thin_contacts(agent, out, first);
     this->trace(out.data() + first, n_sampled, agent);
     if (model.has_post_sampling())
         model.register_sampled_contacts(
@@ -12544,8 +12648,9 @@ public:
      * @brief The neighbors of `agent` that carry a virus, written to `out`
      * (room for `get_degree(agent)` entries).
      * @details Neighbors in a state flagged in `exclude` (if not null) are
-     * skipped. With `Record`, each contact is reported to the model's
-     * post-sampling callback.
+     * skipped, and contacts are thinned by the contact weights (see
+     * `Model::thin_contacts()`). With `Record`, each contact is reported to
+     * the model's post-sampling callback.
      * @return The number of contacts written.
      */
     template< bool Record >
@@ -13054,6 +13159,7 @@ inline size_t Network::pull(
     // the neighbor's `Agent`; the contacts kept, and their order, are the same.
     const char * carrier = model.get_agent_carrier();
     auto & agents = model.get_agents();
+    const bool thinned = model.contacts_thinned;
 
     for (size_t j : row)
     {
@@ -13067,6 +13173,10 @@ inline size_t Network::pull(
             continue;
 
         if (neighbor.get_virus() == nullptr)
+            continue;
+
+        // A contact thinned by the contact weights did not happen
+        if (thinned && !model.contact_happens(agent, j))
             continue;
 
         // The post-sampling callback sees every eligible contact
@@ -19307,6 +19417,9 @@ inline void Model::update_state() {
     if (post_sampling_on)
         post_sampling_scratch.clear();
 
+    // The weights that are parameters, as the step finds them
+    contact_weights_refresh(false);
+
     const bool directed = has_pull_only_layer();
 
     const bool push =
@@ -19507,6 +19620,7 @@ inline void Model::reset() {
 
     // Who transmits and who is excluded, which the layers read
     state_masks_build();
+    contact_weights_refresh(true);
 
     // The layers come first: what is distributed below (viruses, tools,
     // the global events' set-up) sees the run's contacts -- the queue
@@ -21347,6 +21461,16 @@ inline int Virus::add_stage(std::string label, unsigned int flags)
 inline void Virus::set_contact(int s, epiworld_double weight)
 {
     nh_edit().set_contact(s, weight);
+}
+
+inline void Virus::set_contact(int s, std::string param)
+{
+    nh_edit().set_contact(s, std::move(param));
+}
+
+inline void Virus::set_contact_reduction(int s, std::string param)
+{
+    nh_edit().set_contact_reduction(s, std::move(param));
 }
 
 inline TransitionRef Virus::infection(
@@ -23212,6 +23336,7 @@ inline void Model::transmission_push_impl()
     // A pull visits only queued agents, unless a layer is blind to the queue
     // (a contact matrix): then it visits everyone, and so does the push
     const bool queue_filter = use_queuing && !has_queue_blind_layer();
+    const bool thinned = contacts_thinned;
 
     // Phase 1: every carrier that can transmit adds its hazards to the eligible
     // agents it reaches. Nothing changes state until events_run(), so this sees
@@ -23316,6 +23441,10 @@ inline void Model::transmission_push_impl()
 
                     // Pulling only updates queued agents.
                     if (queue_filter && (queue[i_id] <= 0))
+                        continue;
+
+                    // A contact thinned by the contact weights did not happen
+                    if (thinned && !contact_happens(j_id, i_id))
                         continue;
 
                     // The post-sampling callback and the layer's log see every
@@ -23895,6 +24024,7 @@ inline int NaturalHistory::add_stage(std::string label, unsigned int flags)
     stage_labels.push_back(std::move(label));
     stage_flags.push_back(flags);
     stage_contact.push_back(1.0);
+    stage_contact_ref.emplace_back();
     finalized = false;
 
     return static_cast< int >(stage_labels.size() - 1u);
@@ -23905,14 +24035,52 @@ inline void NaturalHistory::set_contact(int s, epiworld_double weight)
 {
     check_stage(s, "");
 
-    // Fractional weights come with the statuses (NH-2)
-    if ((weight != 0.0) && (weight != 1.0))
+    if (!(weight >= 0.0) || (weight > 1.0))
         throw std::invalid_argument(
-            "For now, a stage's contact weight is 0 or 1 (stage \"" +
-            stage_labels[s] + "\")."
+            "The contact weight of stage \"" + stage_labels[s] + "\" of \"" +
+            name + "\" is " + std::to_string(weight) + ", and a weight is "
+            "between 0 and 1."
         );
 
     stage_contact[s] = weight;
+    stage_contact_ref[s].reset();
+}
+
+inline void NaturalHistory::set_contact(int s, std::string param)
+{
+    check_stage(s, "");
+
+    // Present: the weight is read at every step (see contact_weight())
+    stage_contact[s] = 1.0;
+    stage_contact_ref[s] = ContactParam{ParamRef(std::move(param)), false};
+}
+
+inline void NaturalHistory::set_contact_reduction(int s, std::string param)
+{
+    set_contact(s, std::move(param));
+    stage_contact_ref[s]->reduction = true;
+}
+
+inline epiworld_double NaturalHistory::contact_weight(
+    int s,
+    const Model & model
+) const
+{
+    const auto & ref = stage_contact_ref.at(s);
+    if (!ref)
+        return stage_contact.at(s);
+
+    const epiworld_double value = ref->ref(model);
+    const epiworld_double w = ref->reduction ? (1.0 - value) : value;
+    if (!(w >= 0.0) || (w > 1.0))
+        throw std::range_error(
+            "The contact weight of stage \"" + stage_labels[s] + "\" of \"" +
+            name + "\" is " + (ref->reduction ? "1 minus " : "") +
+            "the parameter \"" + ref->ref.name() + "\", whose value is " +
+            std::to_string(value) + ", and a weight is between 0 and 1."
+        );
+
+    return w;
 }
 
 inline int NaturalHistory::add_transition(Transition t)
@@ -24039,6 +24207,14 @@ inline bool NaturalHistory::same_structure(
         (transitions.size() != o.transitions.size())
     )
         return false;
+
+    for (size_t s = 0u; s < stage_labels.size(); ++s)
+    {
+        const int k = static_cast< int >(s);
+        if ((get_contact_param(k) != o.get_contact_param(k)) ||
+            (is_contact_reduction(k) != o.is_contact_reduction(k)))
+            return false;
+    }
 
     for (size_t k = 0u; k < transitions.size(); ++k)
     {
@@ -24379,6 +24555,7 @@ inline void Model::nh_build_states()
             nh->stage_labels.push_back("Removed (other disease)");
             nh->stage_flags.push_back(0u);
             nh->stage_contact.push_back(0.0);
+            nh->stage_contact_ref.emplace_back();
             nh->stages.push_back(StageInfo());
             track.removed_other = static_cast< int >(nh->get_n_stages()) - 1;
             track.nh = std::move(nh);
@@ -24491,6 +24668,87 @@ inline void Model::nh_build_states()
 
     // The index has one slot per state; it is rebuilt when the next run starts
     state_index_ready = false;
+
+}
+
+// Contact weights -------------------------------------------------------------
+
+inline void Model::contact_weights_refresh(bool reset)
+{
+
+    // Between resets, only the parameters change
+    if (!reset && !contacts_dynamic)
+        return;
+
+    const size_t ns = static_cast< size_t >(nstates);
+    const size_t nk = nh_nstatus();
+
+    // The weight of each status and of each disease's stages
+    auto weights = [this](const NaturalHistory & h) {
+        std::vector< double > w(h.get_n_stages());
+        for (size_t s = 0u; s < w.size(); ++s)
+            w[s] = h.contact_weight(static_cast< int >(s), *this);
+        return w;
+    };
+
+    const std::vector< double > status_w = st ?
+        weights(*st) : std::vector< double >{1.0};
+
+    bool dynamic = st && st->has_contact_param();
+    std::vector< std::vector< double > > stage_w;
+    for (const auto & track : tracks)
+    {
+        stage_w.push_back(weights(*track.nh));
+        dynamic = dynamic || track.nh->has_contact_param();
+    }
+
+    state_weight.assign(ns, 1.0);
+    bool thinned = dynamic;
+    for (size_t c = 0u; c < ns; ++c)
+    {
+
+        // The states out of every layer are never met
+        if (!state_excluded.empty() && state_excluded[c])
+            continue;
+
+        double w = status_w[c % nk];
+        for (size_t t = 0u; t < tracks.size(); ++t)
+            w *= stage_w[t][static_cast< size_t >(tracks[t].stage_at[c])];
+
+        state_weight[c] = w;
+        thinned = thinned || (w < 1.0);
+
+    }
+
+    contacts_dynamic = dynamic;
+    contacts_thinned = thinned;
+
+}
+
+inline bool Model::contact_happens(size_t a, size_t b)
+{
+    const double w = state_weight[agent_state[a]] * state_weight[agent_state[b]];
+    // A weight of 0 (a parameter that is 0 now) draws nothing either
+    return (w >= 1.0) || ((w > 0.0) && (runif() < w));
+}
+
+inline size_t Model::thin_contacts(
+    size_t agent,
+    std::vector< size_t > & out,
+    size_t first
+)
+{
+
+    if (contacts_thinned)
+    {
+        size_t kept = first;
+        for (size_t k = first; k < out.size(); ++k)
+            if (contact_happens(agent, out[k]))
+                out[kept++] = out[k];
+        out.resize(kept);
+    }
+
+    return out.size() - first;
 
 }
 

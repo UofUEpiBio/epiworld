@@ -84,7 +84,9 @@ every compatible disease state.
 10. **Fractional contact weights**: on networks they scale the per-contact
     probability (no extra draw per tie); mixing layers thin contacts, as
     `SamplerMixing` does today. Traced network contacts are then the ties,
-    which suits known contacts such as a household.
+    which suits known contacts such as a household. Superseded by Phase 7a
+    (`contact-layers.md`): every sampler thins, networks included, so a
+    thinned contact is not logged.
 11. **One natural history per model in 1.0.0.** A second one is an error. The
     Superseded by decision 21: several diseases per model, one infection per
     agent, are NH-5, before Phase 4.

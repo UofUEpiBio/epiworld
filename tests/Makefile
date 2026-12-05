@@ -122,7 +122,10 @@ $(NAME)_SOURCES := \
 	58a-run-after-error.cpp \
 	59a-push-mixing.cpp \
 	60a-custom-layer.cpp \
-	61a-math-functions.cpp
+	61a-math-functions.cpp \
+	62a-contact-weights-mixing.cpp \
+	62b-contact-weights-network.cpp \
+	62c-contact-weights-param.cpp
 
 # Coverage of the library only: the test sources themselves are always ~100%
 # covered and would inflate the figure.

@@ -75,6 +75,7 @@ Each layer adjusts its own exposures:
 ## Who takes part
 
 - **Statuses out of a layer.** `exclude_status(status)` takes the agents in a status out of this layer only: the school layer excludes "Quarantined", while the household layer keeps them. An agent out of a layer neither samples it nor is sampled through it. A mixing layer then counts only the agents present: its contacts per day stay the same, and within groups, so does the probability per pair. A stage or status of contact weight 0 (`set_contact()` in its natural history) is out of every layer. See [Natural History and Statuses](natural-history-and-statuses.md).
+- **Fractional contact weights.** A stage or status can also have a weight `w` between 0 and 1 (`set_contact(stage, w)`, or a model parameter's name, `set_contact(stage, "Rash contact")`, or 1 minus it, `set_contact_reduction(stage, "Rash reduction contact rate")`). An agent of weight `w > 0` is still in every layer and counted as present, but its contacts are *thinned*: a contact with it happens with $w$ times the probability it would have at weight 1. Between two agents the weights multiply, and an agent's weight is its status's weight times its stages' weights in every disease, so a masked ($0.5$) agent meeting a masked agent has a quarter of the contacts. A thinned contact did not happen: it is not logged, so contact tracing sees only the contacts that happened. Every sampler applies it (mixing across and within groups, networks, pull and push) and the weights 0 and 1 take no random draw. This is not the layer's weight (`set_weight()`), which keeps the contact and scales its hazard. A weight given by a parameter is read at every step, so a global event or a cycle can change it; the agents are then always present, a value of 0 thins every contact (it does not take them out as `set_contact(stage, 0.0)` does), and a value outside $[0, 1]$ is an error when the model reads it. A sampler of your own applies the weights with `Model::thin_contacts()` (or `contact_happens()` for one pair) before it logs its contacts.
 - **Closing.** `close()` takes the whole layer out, as in a school closure, until `reopen()`. A closed layer samples no contacts, so it logs none and transmits nothing. Closing during a run takes effect the next day and lasts that run only.
 - **Schedules.** `set_schedule()` makes a layer sample contacts on some days only, from a cycle (five `true` and two `false` for weekdays) or a function of the day. A day off the schedule is a closed day. The schedule is a setting, made between runs, while `close()` is the intervention a global event makes during one. `is_closed()` says whether the layer has contacts today, for either reason.
 
@@ -110,7 +111,7 @@ A layer that cannot push or use the queue still works: the model then pulls, or 
 
 Derive from `ContactLayer` and implement four functions:
 
-- `sample(agent, model, exclude, out)` appends the contacts of `agent` today that are **sources**: they carry a virus, and their state is not flagged in `exclude`. `is_source(contact, exclude)` applies both checks. It reports each contact to the post-sampling callback, if the model has one, and to the layer's log (`trace()`).
+- `sample(agent, model, exclude, out)` appends the contacts of `agent` today that are **sources**: they carry a virus, and their state is not flagged in `exclude`. `is_source(contact, exclude)` applies both checks. It applies the contact weights (`model.contact_happens(contact, agent)`, or `model.thin_contacts(agent, out, first)` on the contacts it appended) before it logs a contact, since a thinned contact did not happen. It reports each contact to the post-sampling callback, if the model has one, and to the layer's log (`trace()`).
 - `reset(model)` restores the baseline if the layer is dirty (`is_dirty()`), sizes its buffers, and calls `mark_clean()`.
 - `update(model)` rebuilds what depends on the population, at the end of each day.
 - `clone()` returns a deep copy.
@@ -144,7 +145,10 @@ public:
             const size_t j = std::min(
                 static_cast< size_t >(model.runif() * n_agents), n_agents - 1u
             );
-            if ((j == agent) || !is_source(j, exclude))
+            if (
+                (j == agent) || !is_source(j, exclude) ||
+                !model.contact_happens(j, agent)
+            )
                 continue;
             if (model.has_post_sampling())
                 model.register_sampled_contact(j, agent);
