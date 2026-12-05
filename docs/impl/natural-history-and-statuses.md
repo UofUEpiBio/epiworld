@@ -25,7 +25,7 @@ model.add_virus(flu, assign::share(0.01));
 `add_stage(label, flags)` returns the stage's id. The first stage is where agents start (unless `Model::set_initial()` places them elsewhere).
 
 - `stage::carrier`: the agent holds the virus. `stage::infectious`: it also transmits (it implies carrier). Entering a stage that is not a carrier releases the virus.
-- `set_contact(stage, weight)`: the stage's contact weight (default 1). A weight of 0 takes its agents out of every layer: they are not met and do not transmit. A stage with weight 0 and no exits is a death.
+- `set_contact(stage, weight)`: the stage's contact weight (default 1). A weight of 0 takes its agents out of every layer: they are not met and do not transmit. A stage with weight 0 and no exits is a death. A weight between 0 and 1 thins the contacts instead: the agents stay in the layers, and a contact with them happens with that fraction of the probability it would have (between two agents the weights multiply; a thinned contact is not logged). `set_contact(stage, "Parameter")` takes the weight from a model parameter, read at every step (a value of 0 thins every contact; it does not take the agents out). See [Contact Layers](contact-layers.md#who-takes-part).
 
 No stage has a fixed role: a stage is susceptible because an infection leaves it.
 
@@ -147,7 +147,7 @@ model.set_statuses(st);
 - **`.when({stages})`** restricts a status transition to agents in those stages at the start of the day. For an `after()`, the deadline is taken only while the agent is in one of those stages: an agent whose isolation ends while it is not in them stays isolated until it is.
 - **`.since(stage)`** counts a status's duration from a stage's entry, as above.
 - **`.of(disease)`** names the disease of the stages in `.when()` and `.since()`. It is required when the model has several diseases; with one, it can be left out.
-- A status with contact weight 0 takes its agents out of every layer, for every disease; `ContactLayer::exclude_status()` takes them out of one layer only.
+- A status has the same contact weights as a stage (`Statuses::set_contact()`: a number in $[0, 1]$ or a parameter's name), and an agent's weight is its status's times its stage's in every disease. A status with contact weight 0 takes its agents out of every layer, for every disease; `ContactLayer::exclude_status()` takes them out of one layer only.
 - An agent removed by a disease (dead) takes no status transitions.
 
 The status transitions are counted once, in `get_hist_transitions()`; with several diseases, they come after the first disease's transitions, with the disease `""`, when every disease is asked for.

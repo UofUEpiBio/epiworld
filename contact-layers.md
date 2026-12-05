@@ -2102,7 +2102,7 @@ Updated by every epiworld PR into `v1-layers` (last: 2026-12-03).
 | Phase 4 (split into 4a-4d, Section 6) | 4a (exclusion by status per layer, closing a layer, the order of interventions; identical results for every registered model): #380 merged; benchmark rerun at #380 (stage `4a`): UofUEpiBio/epiworld-benchmark#42 merged; 4b (tools that target layers, `add_layer_target()`; identical results): #381 merged; benchmark rerun at #381 (stage `4b`; two ratios grew by more than 10%, profiled: +0.1% instructions, noise): UofUEpiBio/epiworld-benchmark#43; 4c (schedules, persistence, parameter cycles, the transit example; identical results): #383 merged; benchmark rerun at #383 (stage `4c`, reports re-rendered): UofUEpiBio/epiworld-benchmark#44 merged; 4d (the STERGM rewirer example; the `is_running()` fix): #384 merged; benchmark rerun at #384 (stage `4d`): UofUEpiBio/epiworld-benchmark#45 | 4a, 4b: #236; 4c: #237 | 4a, 4b: #48; 4c: #49 | 4a, 4b: #33 (re-vendor only); 4c: #34 (re-vendor only) | 4a, 4b: #75 (re-vendor; the measles models refuse exclusions and layer targets until Phase 7); 4c: #76 (a schedule test on the measles mixing layer) |
 | Phase 5 (push for mixing layers; one push/pull choice per step) | #386 merged; benchmark rerun at #386 (stage `5`, reports re-rendered; scenario_00 at 10,000 +6% instructions: the push loop's lambda no longer inlined, fixed in 6a): UofUEpiBio/epiworld-benchmark#46 | #238 merged (with 4d) | #50 merged (with 4d) | #35 merged (with 4d) | #76 (with 4c and 4d; the measles models keep pulling) |
 | Phase 6 (split: 6a the combination rule, 6b the layer docs and the migration guide) | 6a (independent exposures for transmission, pull and push; the push loop over a span instead of a lambda; test names that Catch2 reads as test specs, which made the suite skip 47a and four tests merged by #387, are now rejected at compile time): #388 merged; benchmark rerun at #388 (stage `6a`; attack rates within the other engines', no calibration factor; `log1p` per contact profiled, fixed in 6b): UofUEpiBio/epiworld-benchmark#47; 6b (`docs/impl/contact-layers.md`, the migration guide `docs/impl/migrating-to-1.0.md`, links from the mixing, queueing and index pages; `ContactLayer::is_source()`, so a layer type of your own can apply the mask `sample()` receives, with a test of such a layer; `epiworld::math` with its own `log1m()`, the cached hazard): #389 merged; benchmark rerun at #389 (stage `6b`; no regression): UofUEpiBio/epiworld-benchmark#48 merged | #239 (6a), #240 (6b) merged | #51 (6a), #52 (6b) merged | #36 (6a), #37 (6b; re-vendor only) merged | #77 (6a), #78 (6b; re-vendor only) merged |
-| Phase 7 (measles from building blocks: the generic sampler, one contact-tracing intervention; the final step before 1.0.0) | plan (the 7a-7c split; the quarantine models removed, rebuilt in examples and a docs page; the measles recipes stay in the registry): this PR (branch `phase-7-plan`); 7a (fractional contact weights), 7b (the contact-tracing intervention; `ModelSEIRQuarantine` removed), 7c (`ModelMeasles` on any layers; the three measles models removed): not started | | | | |
+| Phase 7 (measles from building blocks: the generic sampler, one contact-tracing intervention; the final step before 1.0.0) | plan (the 7a-7c split; the quarantine models removed, rebuilt in examples and a docs page; the measles recipes stay in the registry): #392 merged; 7a (fractional contact weights: `set_contact(stage, w)` with a number in [0, 1] or a parameter's name, for stages and statuses; the weight thins the contacts in every sampler, a thinned contact is not logged; weights 0 and 1 take no draw, so every registered model, on networks and mixing layers, pulled and pushed, gives identical results; tests `62a`-`62c`): this PR (branch `phase-7a-contact-weights`); 7b (the contact-tracing intervention; `ModelSEIRQuarantine` removed), 7c (`ModelMeasles` on any layers; the three measles models removed): not started | | | | |
 
 epiworldRShiny (Section 6): the one port (to epiworldR and measles 1.0.0:
 layers, the registry, several diseases) is epiworldRShiny#60, merged into its
@@ -2129,13 +2129,14 @@ regression; at 3d-3b the 1,000,000-agent simulation ratio rose from 0.81 to
 
 **Next** (as of the date above): Phases 4, 5 and 6 are merged, with their
 benchmark reruns and wrapper ports (6b: no regression; the wrappers
-re-vendored `7d731a63`). This PR splits Phase 7 into 7a (fractional contact
-weights), 7b (one contact-tracing intervention in the core,
-`ModelSEIRQuarantine` removed, its rebuild identical) and 7c
-(`ModelMeasles` on any layers, the three measles models removed and rebuilt
-in examples, their recipes kept in the registry; the
-measles results change once). Each goes through the usual cycle (benchmark
-rerun for 7a, wrapper ports, Codex review); then the 1.0.0 release. The
+re-vendored `7d731a63`). #392 split Phase 7 into 7a (fractional contact
+weights; in review, branch `phase-7a-contact-weights`), 7b (one
+contact-tracing intervention in the core, `ModelSEIRQuarantine` removed, its
+rebuild identical) and 7c (`ModelMeasles` on any layers, the three measles
+models removed and rebuilt in examples, their recipes kept in the registry;
+the measles results change once). Each goes through the usual cycle
+(benchmark rerun for 7a, wrapper ports, Codex review); then the 1.0.0
+release. The
 diagrams' pictures (`docs/assets/img`) are rendered with `make -C
 include/measles all` and `make -C include/epiworld/models all` (mermaid.ink);
 they still show the labeled diagrams from before #370.

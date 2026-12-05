@@ -314,6 +314,7 @@ inline int NaturalHistory::add_stage(std::string label, unsigned int flags)
     stage_labels.push_back(std::move(label));
     stage_flags.push_back(flags);
     stage_contact.push_back(1.0);
+    stage_contact_ref.emplace_back();
     finalized = false;
 
     return static_cast< int >(stage_labels.size() - 1u);
@@ -324,14 +325,44 @@ inline void NaturalHistory::set_contact(int s, epiworld_double weight)
 {
     check_stage(s, "");
 
-    // Fractional weights come with the statuses (NH-2)
-    if ((weight != 0.0) && (weight != 1.0))
+    if (!(weight >= 0.0) || (weight > 1.0))
         throw std::invalid_argument(
-            "For now, a stage's contact weight is 0 or 1 (stage \"" +
-            stage_labels[s] + "\")."
+            "The contact weight of stage \"" + stage_labels[s] + "\" of \"" +
+            name + "\" is " + std::to_string(weight) + ", and a weight is "
+            "between 0 and 1."
         );
 
     stage_contact[s] = weight;
+    stage_contact_ref[s].reset();
+}
+
+inline void NaturalHistory::set_contact(int s, std::string param)
+{
+    check_stage(s, "");
+
+    // Present: the weight is read at every step (see contact_weight())
+    stage_contact[s] = 1.0;
+    stage_contact_ref[s].emplace(std::move(param));
+}
+
+inline epiworld_double NaturalHistory::contact_weight(
+    int s,
+    const Model & model
+) const
+{
+    const auto & ref = stage_contact_ref.at(s);
+    if (!ref)
+        return stage_contact.at(s);
+
+    const epiworld_double w = (*ref)(model);
+    if (!(w >= 0.0) || (w > 1.0))
+        throw std::range_error(
+            "The contact weight of stage \"" + stage_labels[s] + "\" of \"" +
+            name + "\" is the parameter \"" + ref->name() + "\", whose value "
+            "is " + std::to_string(w) + ", and a weight is between 0 and 1."
+        );
+
+    return w;
 }
 
 inline int NaturalHistory::add_transition(Transition t)
@@ -458,6 +489,10 @@ inline bool NaturalHistory::same_structure(
         (transitions.size() != o.transitions.size())
     )
         return false;
+
+    for (size_t s = 0u; s < stage_labels.size(); ++s)
+        if (get_contact_param(static_cast< int >(s)) != o.get_contact_param(static_cast< int >(s)))
+            return false;
 
     for (size_t k = 0u; k < transitions.size(); ++k)
     {
