@@ -140,6 +140,7 @@ The model no longer keeps one contact log. Each layer keeps its own: `layer.enab
 
 - Several layers per model, each with a weight, disease targets, excluded statuses, closures and a schedule. Tools whose contact effects act in some layers only (`Tool::add_layer_target()`).
 - Mixing within groups (households, classrooms), persistence (familiar strangers), and groups drawn at every run.
+- Fractional contact weights: `set_contact(stage, w)` on a stage or a status (or a model parameter's name, read every step) thins the contacts with its agents by `w`, in every layer. See [Contact Layers](contact-layers.md#who-takes-part).
 - Parameters that follow a cycle (`Model::set_param_cycle()`), e.g., more contacts on weekends.
 - Several diseases in one model.
 - A registry that builds the built-in models by name (`ModelRegistry::make_model()`).

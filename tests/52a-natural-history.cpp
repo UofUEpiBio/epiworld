@@ -199,7 +199,8 @@ EPIWORLD_TEST_CASE("Natural history - built and run end to end", "[natural-histo
     {
         Virus bad("Bad");
         bad.add_stage("S");
-        REQUIRE_THROWS(bad.set_contact(0, 0.5));
+        REQUIRE_NOTHROW(bad.set_contact(0, 0.5));
+        REQUIRE_THROWS(bad.set_contact(0, 1.5));
         REQUIRE_THROWS(bad.add_stage("S"));
     }
     {
