@@ -22,8 +22,9 @@
  * The parameters have the class's names ("Detection delay", "Quarantine
  * period", ...), so they can be changed between runs.
  */
-struct SEIRQuarantine
+class SEIRQuarantine
 {
+public:
 
     // Stages of the disease
     static constexpr int SUSCEPTIBLE = 0;

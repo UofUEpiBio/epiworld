@@ -2,12 +2,12 @@
 // seeds of seirquarantine-histories.hpp, into
 // tests/resources/seirquarantine-histories.txt.
 //
-// The file was recorded at commit 2d34b4db with the class
+// The histories were recorded at commit 2d34b4db with the class
 // `epimodels::ModelSEIRQuarantine`, before Phase 7b replaced it by the
-// contact-tracing intervention (this program built the class then). Test 63a
-// checks that the rebuild (examples/26-seir-quarantine) reproduces every
-// record exactly; this program, which now builds the rebuild, writes the same
-// file.
+// contact-tracing intervention (this program built the class then; commit
+// ca5162fb of epiworld#394 has them in full). Test 63a checks that the rebuild
+// (examples/26-seir-quarantine) reproduces every one exactly; this program,
+// which now builds the rebuild, writes the same file.
 //
 // To rerun (from the repository root):
 //
@@ -46,8 +46,7 @@ int main()
                 config.tracing_window
             );
 
-            std::printf("## %s %i\n", config.name.c_str(), seed);
-            std::printf("%s", seirq_run(model, config, seed).c_str());
+            std::printf("%s\n", seirq_run(model, config, seed).c_str());
 
         }
 

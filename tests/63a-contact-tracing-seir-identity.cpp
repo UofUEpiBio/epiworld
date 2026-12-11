@@ -7,7 +7,9 @@ using namespace epiworld;
 // The SEIR quarantine model rebuilt from the disease, the statuses and the
 // contact-tracing intervention (examples/26-seir-quarantine) gives exactly the
 // histories recorded from `ModelSEIRQuarantine`, the class it replaced: the
-// counts by day, status and stage, the transitions, and the transition matrix,
+// counts by day, status and stage, the transitions, and the transition matrix
+// (as a 64-bit checksum, so a difference passes only by a 2^-64 collision, with
+// a few totals to read),
 // for ten configurations (a network, a mixing layer, both; detection delay 0,
 // long and negative; isolation and quarantine off; partial tracing; a short
 // window) and two seeds each (tests/resources/seirquarantine-histories.txt,
@@ -19,15 +21,13 @@ EPIWORLD_TEST_CASE("Contact tracing reproduces ModelSEIRQuarantine", "[contact-t
     {
         std::ifstream in("seirquarantine-histories.txt");
         REQUIRE(in.good());
-        std::string line, key;
+        std::string line;
         while (std::getline(in, line))
         {
-            if (line.rfind("## ", 0u) == 0u)
-            {
-                key = line.substr(3u);
-                continue;
-            }
-            recorded[key] += line + "\n";
+            std::istringstream fields(line);
+            std::string name, seed;
+            fields >> name >> seed;
+            REQUIRE(recorded.emplace(name + " " + seed, line).second);
         }
     }
     REQUIRE(recorded.size() == seirq_configs().size() * seirq_seeds().size());

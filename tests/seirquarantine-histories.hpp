@@ -3,10 +3,17 @@
 
 // The recorded histories of `ModelSEIRQuarantine` (the class Phase 7b removed)
 // and what is needed to compare a model with them: the configurations, the
-// layers, and the text a run is recorded as. The file is
-// `resources/seirquarantine-histories.txt`; `tools/gen-seirquarantine-histories.cpp`
-// writes it, and `63a-contact-tracing-seir-identity.cpp` reads it.
+// layers, and how a run is recorded. Each run is one line of
+// `resources/seirquarantine-histories.txt`: a checksum of its full history
+// (counts by day, status and stage; transitions by day; the transition
+// matrix) and a few totals to read. `tools/gen-seirquarantine-histories.cpp`
+// writes the file, and `63a-contact-tracing-seir-identity.cpp` reads it.
+//
+// The histories were recorded from the class at commit 2d34b4db; commit
+// ca5162fb of epiworld#394 has them in full, as text.
 
+#include <cstdint>
+#include <cstdio>
 #include <map>
 #include <sstream>
 #include <string>
@@ -142,8 +149,23 @@ inline std::string seirq_record(const epiworld::Model & model)
     return out.str();
 }
 
-/// Runs a configuration on a model built by the caller (without layers), and
-/// records it.
+/// FNV-1a, 64 bits: the same on every platform.
+inline uint64_t seirq_checksum(const std::string & text)
+{
+    uint64_t h = 14695981039346656037ull;
+    for (unsigned char c : text)
+    {
+        h ^= c;
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+/**
+ * Runs a configuration on a model built by the caller (without layers), and
+ * records it as one line: the configuration and seed, the checksum of the
+ * full record, and the totals of four transitions.
+ */
 inline std::string seirq_run(
     epiworld::Model & model,
     const SeirqConfig & config,
@@ -153,7 +175,25 @@ inline std::string seirq_run(
     seirq_add_layers(model, config.layers);
     model.verbose_off();
     model.run(seirq_days, seed);
-    return seirq_record(model);
+
+    std::vector< int > date, counts;
+    std::vector< std::string > transition;
+    model.get_db().get_hist_transitions(date, transition, counts);
+    std::map< std::string, int > total;
+    for (size_t i = 0u; i < date.size(); ++i)
+        total[transition[i]] += counts[i];
+
+    char hash[17];
+    std::snprintf(hash, sizeof(hash), "%016llx",
+        static_cast< unsigned long long >(seirq_checksum(seirq_record(model))));
+
+    std::ostringstream out;
+    out << config.name << ' ' << seed << ' ' << hash
+        << " infected=" << total["Susceptible -> Exposed"]
+        << " quarantined=" << total["Quarantined"]
+        << " isolated=" << total["Isolated"]
+        << " admitted=" << total["Admitted"];
+    return out.str();
 }
 
 #endif

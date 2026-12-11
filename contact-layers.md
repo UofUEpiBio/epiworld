@@ -1742,9 +1742,10 @@ names), cover the four loops:
 - The rebuild is `examples/26-seir-quarantine/seir_quarantine.hpp`
   (`SEIRQuarantine::build(model, ...)`, into a `Model(n)`, with the class's
   parameter names); the tests and examples 18 and 22 use that header. Its
-  histories are the class's (`63a`, from
-  `tests/resources/seirquarantine-histories.txt`, recorded at `2d34b4db` by
-  `tests/tools/gen-seirquarantine-histories.cpp`). `63b`: quarantine from
+  histories are the class's (`63a`, against
+  `tests/resources/seirquarantine-histories.txt`: per run, a checksum of the
+  full history recorded at `2d34b4db` by
+  `tests/tools/gen-seirquarantine-histories.cpp`, and four totals). `63b`: quarantine from
   school only; `63c`: the other options on small fixed models. Deleted:
   `31a` and `49c`, which only covered the removed loop on a network and on
   two layers (now `63a`, `63c`).
