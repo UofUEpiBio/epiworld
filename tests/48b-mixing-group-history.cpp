@@ -1,4 +1,5 @@
 #include "tests.hpp"
+#include "../examples/26-seir-quarantine/seir_quarantine.hpp"
 
 using namespace epiworld;
 
@@ -131,10 +132,12 @@ EPIWORLD_TEST_CASE("Mixing layer - group history", "[layer-mixing-history]") {
     // hospitalized are absent.
     const size_t n = 400u;
     const int ndays = 40;
-    using Q = epimodels::ModelSEIRQuarantine;
+    using Q = SEIRQuarantine;
 
-    Q model(
-        "v", n, 0.05,
+    Model model(n);
+    Q::build(
+        model,
+        "v", 0.05,
         0.3,     // transmission_prob
         3.0,     // latent_period
         1.0 / 7, // recovery_rate

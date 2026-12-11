@@ -47,20 +47,25 @@ For example, the measles models isolate a quarantined agent at its rash onset (a
 
 ## Contact tracing
 
-A layer keeps a log of its contacts once `ContactLayer::enable_tracing(max_contacts)` is called: for each agent, up to `max_contacts` of its contacts, with their dates. `get_tracing().get_contacts(agent)` returns them, so a reaction can fire the quarantine transition on the contacts of a detected agent made within a tracing window, in every layer whose log is on. `ModelSEIRQuarantine` and the measles models do this: they turn tracing on for each of their layers at reset.
+A layer keeps a log of its contacts once `ContactLayer::enable_tracing(max_contacts)` is called: for each agent, up to `max_contacts` of its contacts, with their dates. `get_tracing().get_contacts(agent)` returns them, so a reaction can fire the quarantine transition on the contacts of a detected agent made within a tracing window, in every layer whose log is on. `InterventionContactTracing` does this for you (see below), and turns tracing on for the layers it reads at the start of each run; the measles models do it with their own loops until Phase 7c.
+
+## The intervention
+
+`InterventionContactTracing` is one global event that replaces the quarantine loop each model used to carry. Every day it detects cases (a probability per day from the onset, plus triggers such as entering a stage), isolates them, traces who they found (their contacts in the layers' logs within a window, their group in a mixing layer, or everyone), and quarantines the free agents found, each for the period of the highest scope that found it. The public-health statuses come from `set_public_health()`. [Quarantine Models from Their Parts](quarantine-models.md) describes every option and rebuilds `ModelSEIRQuarantine` with it.
 
 ## The included models
 
-- `ModelSEIRQuarantine`: stages Susceptible, Exposed, Infected, Severe, Recovered; statuses Free, Quarantined, Isolated, Hospitalized.
+- SEIR with quarantine, isolation and tracing (the former `ModelSEIRQuarantine`) is built from the SEIR disease, `set_public_health()` and `InterventionContactTracing`, in `examples/26-seir-quarantine`: stages Susceptible, Exposed, Infected, Severe, Recovered; statuses Free, Quarantined, Isolated, Hospitalized.
 - `ModelMeaslesMixing`, `ModelMeaslesMixingRiskQuarantine`, `ModelMeaslesSchool`: measles stages (Susceptible, Latent, Prodromal, Rash, Severe, Recovered) with the same statuses; post-exposure prophylaxis (`InterventionMeaslesPEP`) fires the transitions out of quarantine.
 
-With several diseases, these models' detection, tracing and declared rules follow their own disease (the first); quarantine and isolation still take the agent out of every layer, so they stop the other diseases' contacts too. `ModelSEIRQuarantine` exempts from quarantine a contact holding a tool for its disease; the measles models exempt by tool name (`set_quarantine_exempt_tools()`).
+With several diseases, detection, tracing and the declared rules follow their own disease (the intervention's, or the measles models' first); quarantine and isolation still take the agent out of every layer, so they stop the other diseases' contacts too. The intervention exempts from quarantine an agent holding a tool of the given names (`exempt_tools()`) or any tool for its disease (`exempt_if_protected()`); the measles models exempt by tool name (`set_quarantine_exempt_tools()`).
 
 Each model's diagram, drawn from its declarations (`model.draw_natural_history()`), shows both its stages and its statuses.
 
 ## See Also
 
 - [Natural History and Statuses](natural-history-and-statuses.md) — rates, durations, `.when()`, `.since()` and `.of()` in detail.
-- [Core Simulation Models](core-simulation-models.md) — `SEIRQuarantine` and its policy parameters.
+- [Quarantine Models from Their Parts](quarantine-models.md) — the intervention, its options, and SEIR with quarantine rebuilt.
+- [Core Simulation Models](core-simulation-models.md) — the models of the core.
 - [Extending the Library with Models](extending-the-library-with-models.md) — declaring a natural history.
 - [Events and Multi-Event Handling](events-and-multi-event-handling.md) — how the day's changes are applied.

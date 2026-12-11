@@ -66,7 +66,6 @@ $(NAME)_SOURCES := \
 	29a-state-update-transition.cpp \
 	30b-contact-tracing.cpp \
 	30c-layer-tracing.cpp \
-	31a-seir-network-quarantine.cpp \
 	32a-bubbles.cpp \
 	33a-edges.cpp \
 	34a-transmission-push-pull.cpp \
@@ -103,7 +102,6 @@ $(NAME)_SOURCES := \
 	48b-mixing-group-history.cpp \
 	49a-mixing-models.cpp \
 	49b-contact-rate-param.cpp \
-	49c-seir-quarantine-layers.cpp \
 	50a-rng-seed-reset.cpp \
 	51a-model-registry.cpp \
 	52a-natural-history.cpp \
@@ -125,7 +123,10 @@ $(NAME)_SOURCES := \
 	61a-math-functions.cpp \
 	62a-contact-weights-mixing.cpp \
 	62b-contact-weights-network.cpp \
-	62c-contact-weights-param.cpp
+	62c-contact-weights-param.cpp \
+	63a-contact-tracing-seir-identity.cpp \
+	63b-contact-tracing-school-only.cpp \
+	63c-contact-tracing-options.cpp
 
 # Coverage of the library only: the test sources themselves are always ~100%
 # covered and would inflate the figure.

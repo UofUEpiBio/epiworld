@@ -1,4 +1,5 @@
 #include "tests.hpp"
+#include "../examples/26-seir-quarantine/seir_quarantine.hpp"
 
 using namespace epiworld;
 
@@ -9,9 +10,11 @@ using namespace epiworld;
 // the model's per-agent answers and with today's totals.
 EPIWORLD_TEST_CASE("Outputs by disease", "[outputs-by-disease]") {
 
-    ModelRegistry registry;
-    epimodels::register_models(registry);
-    auto model = registry.make_model("SEIRQuarantine", {{"n", 2000}}, "flu");
+    auto model = std::make_unique< Model >(2000u);
+    SEIRQuarantine::build(
+        *model,
+        "flu", 0.01, 0.05, 7.0, 0.14, 0.05, 7.0, 3.0, 14, 0.8, 0.5, 7
+    );
     model->verbose_off();
     model->add_layer(layer::network("network", graph::smallworld(8, 0.1)));
     model->run(60, 42);

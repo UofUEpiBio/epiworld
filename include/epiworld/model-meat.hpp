@@ -1921,6 +1921,10 @@ inline std::map<std::string, epiworld_double> Model::params() const
 
 inline void Model::reset() {
 
+    // Global events set the run's settings first (e.g., a layer's tracing,
+    // which the layers read when they reset)
+    for (auto & event : globalevents)
+        event->prepare(this);
 
     // Restablishing people
     pb = Progress(ndays, 80);

@@ -119,7 +119,7 @@ The rule deliberately ignores the queue. The decision, and therefore the random 
 
 ## Scope
 
-Pushing applies to the agents in a stage whose only drawn exit is a default infection (an `infection()` without a custom sampler, and no rate or duration), in a status with no drawn exit, and not out of the layers. This covers the susceptible stage of `ModelSIR`, `ModelSIS`, `ModelSISD`, `ModelSIRD`, `ModelSEIR`, `ModelSEIRD` and `ModelSEIRQuarantine` on networks, and of custom models declared the same way. A push mirrors the pull exactly:
+Pushing applies to the agents in a stage whose only drawn exit is a default infection (an `infection()` without a custom sampler, and no rate or duration), in a status with no drawn exit, and not out of the layers. This covers the susceptible stage of `ModelSIR`, `ModelSIS`, `ModelSISD`, `ModelSIRD`, `ModelSEIR`, `ModelSEIRD` on networks, and of custom models declared the same way. A push mirrors the pull exactly:
 
 - **Sources.** Every neighbor carrying a virus in an infectious stage (`stage::infectious`) and in the layers is a source, as in the pull: e.g., exposed agents in `ModelSEIR` (a carrier stage) do not transmit.
 - **Probabilities.** $p_{kj}$ is computed with the same expression, the same tool mixers, and the same virus functions, for exactly the same (target, source) pairs.

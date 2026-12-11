@@ -222,6 +222,26 @@ inline std::unique_ptr< GlobalEvent > InterventionContactTracing::clone_ptr() co
     return std::make_unique< InterventionContactTracing >(*this);
 }
 
+inline void InterventionContactTracing::prepare(Model * m)
+{
+
+    // The layers whose logs are read, traced from the start of the run (the
+    // layers read it when they reset)
+    traced_layers.clear();
+    if (layers.empty())
+        for (size_t i = 0u; i < m->get_n_layers(); ++i)
+            traced_layers.push_back(i);
+    else
+        for (const auto & name : layers)
+            traced_layers.push_back(m->get_layer_id(name));
+
+    if (contacts)
+        for (size_t i : traced_layers)
+            if (!m->get_layer(i).is_tracing())
+                m->get_layer(i).enable_tracing();
+
+}
+
 inline void InterventionContactTracing::reset(Model * m)
 {
 
@@ -255,20 +275,6 @@ inline void InterventionContactTracing::reset(Model * m)
                 "Contact tracing needs the stages to quarantine "
                 "(quarantine_stages())."
             );
-
-    // The layers whose logs are read, traced from now on
-    traced_layers.clear();
-    if (layers.empty())
-        for (size_t i = 0u; i < m->get_n_layers(); ++i)
-            traced_layers.push_back(i);
-    else
-        for (const auto & name : layers)
-            traced_layers.push_back(m->get_layer_id(name));
-
-    if (contacts)
-        for (size_t i : traced_layers)
-            if (!m->get_layer(i).is_tracing())
-                m->get_layer(i).enable_tracing();
 
     if (!group_layer.empty() && (dynamic_cast< layer::Mixing * >(
             &m->get_layer(group_layer)) == nullptr))

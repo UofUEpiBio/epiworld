@@ -1,9 +1,10 @@
 #include "tests.hpp"
+#include "../examples/26-seir-quarantine/seir_quarantine.hpp"
 
 using namespace epiworld;
 
 /**
- * @brief Test heterogeneous contact rates in ModelSEIRQuarantine
+ * @brief Test heterogeneous contact rates in the SEIR quarantine model
  *
  * This test verifies that agents with higher contact rates have higher
  * reproductive numbers. Setup:
@@ -41,9 +42,10 @@ EPIWORLD_TEST_CASE(
     int n_agents = 801;
     size_t nsims = 200;
 
-    epimodels::ModelSEIRQuarantine model(
+    Model model(n_agents);
+    SEIRQuarantine::build(
+        model,
         "Flu",
-        n_agents,
         2.0 / n_agents,    // prevalence: 2 infected agents
         0.05,              // transmission_prob (low to keep outbreaks small)
         7.0,               // latent_period
@@ -100,7 +102,7 @@ EPIWORLD_TEST_CASE(
 
     // Print results
     std::cout << "========================================================" << std::endl;
-    std::cout << "Heterogeneous contact rates test (ModelSEIRQuarantine)" << std::endl;
+    std::cout << "Heterogeneous contact rates test (SEIR with quarantine)" << std::endl;
     std::cout << "Agent 0 (group 0, contact rate " << high_rate
               << "): avg R0 = " << avg_R0_high << std::endl;
     std::cout << "Agent 1 (group 1, contact rate " << low_rate

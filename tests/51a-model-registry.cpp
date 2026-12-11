@@ -33,8 +33,7 @@ EPIWORLD_TEST_CASE("Model registry: every model and its errors", "[registry]") {
         ids.push_back(info.id);
 
     REQUIRE(ids == std::vector< std::string >{
-        "SIS", "SIR", "SEIR", "SISD", "SIRD", "SEIRD", "SEIRQuarantine",
-        "SURV", "MeaslesMixing", "MeaslesMixingRiskQuarantine", "MeaslesSchool"
+        "SIS", "SIR", "SEIR", "SISD", "SIRD", "SEIRD", "SURV", "MeaslesMixing", "MeaslesMixingRiskQuarantine", "MeaslesSchool"
     });
 
     for (const auto & info : registry.list_models())
@@ -153,7 +152,7 @@ EPIWORLD_TEST_CASE("Model registry: every model and its errors", "[registry]") {
         Contains("\"transmission_prob\"") && Contains("[0.000000, 1.000000]")
     );
     REQUIRE_THROWS_WITH(
-        registry.make_model("SEIRQuarantine", {{"quarantine_period", 2.5}}),
+        registry.make_model("MeaslesSchool", {{"quarantine_period", 2.5}}),
         Contains("whole number")
     );
     REQUIRE_THROWS_WITH(

@@ -97,14 +97,13 @@ struct ContactTracingCase {
  * `public_health_statuses()`). Several diseases: detection and tracing follow
  * the intervention's disease only.
  *
- * **Layers.** The intervention turns tracing on, at reset, for the layers it
- * reads (`trace_layers()`; default every layer). A mixing layer with groups
- * keeps no history of groupmates in the first run in which tracing is turned
- * on (enable it on the layer before the run if something reads it).
+ * **Layers.** The intervention turns tracing on, at the start of every run,
+ * for the layers it reads (`trace_layers()`; default every layer) when
+ * `trace_contacts()` is on.
  *
  * **Random streams.** Willingness is drawn at the end of `Model::reset()`,
- * agent by agent: quarantine, then isolation (a draw only for the
- * willingness given).
+ * agent by agent: quarantine, then isolation (a draw only for each willingness
+ * given).
  *
  * **Where the state lives.** The intervention is the model's global event, so
  * every copy of a model (and each thread of `run_multiple()`) owns its state.
@@ -299,6 +298,7 @@ public:
     );
 
     void operator()(Model * m, int day) override;
+    void prepare(Model * m) override;
     void reset(Model * m) override;
     std::unique_ptr< GlobalEvent > clone_ptr() const override;
 

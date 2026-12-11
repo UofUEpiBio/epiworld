@@ -45,7 +45,7 @@ The models that existed only to pair a disease with a way of mixing are gone: th
 |---|---|
 | `ModelSIRCONN`, `ModelSEIRCONN`, `ModelSIRDCONN`, `ModelSEIRDCONN` (random mixing at a contact rate) | `ModelSIR`, `ModelSEIR`, `ModelSIRD`, `ModelSEIRD`, plus a mixing layer with one group and a 1 × 1 contact matrix (the contact rate) |
 | `ModelSIRMixing`, `ModelSEIRMixing` (entities and a contact matrix) | `ModelSIR`, `ModelSEIR`, plus a mixing layer with the groups and the matrix |
-| `ModelSEIRMixingQuarantine`, `ModelSEIRNetworkQuarantine` | `ModelSEIRQuarantine`, on any layers |
+| `ModelSEIRMixingQuarantine`, `ModelSEIRNetworkQuarantine`, `ModelSEIRQuarantine` | SEIR with the public-health statuses and `InterventionContactTracing`, on any layers (see [Quarantine models](#quarantine-models)) |
 
 ```cpp
 // 0.x: ModelSIRCONN with 10 contacts a day
@@ -118,7 +118,29 @@ Model statuses (Free, Quarantined, Isolated, Hospitalized, ...) are separate fro
 
 ## Contact tracing
 
-The model no longer keeps one contact log. Each layer keeps its own: `layer.enable_tracing(max_contacts)` replaces `Model::contact_tracing_on()`, and `layer.get_tracing()` replaces `Model::get_contact_tracing()`. A mixing layer within groups can also list who shared a group with an agent (`groupmates_of()`). `ModelSEIRQuarantine` turns tracing on for you.
+The model no longer keeps one contact log. Each layer keeps its own: `layer.enable_tracing(max_contacts)` replaces `Model::contact_tracing_on()`, and `layer.get_tracing()` replaces `Model::get_contact_tracing()`. A mixing layer within groups can also list who shared a group with an agent (`groupmates_of()`). `InterventionContactTracing` turns tracing on for the layers it reads.
+
+## Quarantine models
+
+`ModelSEIRQuarantine` is removed (and with it the registry's "SEIRQuarantine"): quarantine, isolation and contact tracing are building blocks you put on any model, and the model is rebuilt from them in a few lines.
+
+| 1.0 | What it is |
+|---|---|
+| `InterventionContactTracing` (a global event) | Detects cases, isolates them, traces their contacts (in the layers' logs, their group, or everyone) and quarantines those found. Every number is a `Value`: a number or a model parameter's name. |
+| `set_public_health(model, PublicHealth(...))` | The statuses Free, Quarantined, Isolated and Hospitalized, with their rules and their links to the disease. Statuses take agents out of every layer by default; `contact_weights()` changes it. |
+| `ContactLayer::exclude_status()` | Quarantine from one layer only (school), while the others keep running. |
+
+```cpp
+// 0.x and early 1.0
+epimodels::ModelSEIRQuarantine model("Flu", 10000, 0.01, 0.05, 7.0, 0.14, 0.05, 7.0,
+    3.0, 14, 0.8, 0.5, 7);
+
+// 1.0
+Model model(10000);
+SEIRQuarantine::build(model, "Flu", 0.01, 0.05, 7.0, 0.14, 0.05, 7.0, 3.0, 14, 0.8, 0.5, 7);
+```
+
+where `SEIRQuarantine::build()` is `examples/26-seir-quarantine/seir_quarantine.hpp`: the SEIR disease, `set_public_health()` and the intervention, with the class's parameter names ("Detection delay", "Quarantine period", ...). It gives the same histories as the class, draw for draw. [Quarantine Models from Their Parts](quarantine-models.md) shows the code and every option. The measles models follow the same way in a later phase.
 
 ## Math functions
 

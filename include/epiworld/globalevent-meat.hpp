@@ -29,6 +29,11 @@ inline void GlobalEvent::operator()(Model * m, int day)
 
 }
 
+inline void GlobalEvent::prepare(Model *)
+{
+    return;
+}
+
 inline void GlobalEvent::reset(Model *)
 {
     return;

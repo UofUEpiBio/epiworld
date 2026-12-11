@@ -1,4 +1,5 @@
 #include "tests.hpp"
+#include "../examples/26-seir-quarantine/seir_quarantine.hpp"
 #include "../include/measles/measles.hpp"
 
 using namespace epiworld;
@@ -66,8 +67,10 @@ EPIWORLD_TEST_CASE("Post-sampling callback - mixing and tracing", "[post-samplin
             2.0, 20.0
         };
 
-        epimodels::ModelSEIRQuarantine model(
-            "Flu", 2000, 0.01, 0.6, 2.0, 0.25,
+        Model model(2000);
+        SEIRQuarantine::build(
+            model,
+            "Flu", 0.01, 0.6, 2.0, 0.25,
             0.1, 5, 2, 4, 0.9, 1.0, 10, 1.0, 4
         );
         add_group_mixing(model, contact_matrix, blocks({0u, 1000u, 2000u}));

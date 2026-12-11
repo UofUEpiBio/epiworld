@@ -26,6 +26,7 @@ you can extend it with your own modules and code.
 - [Combining Exposures](combining-exposures.md) — independent exposures (1.0.0) versus the roulette of 0.x when an agent has several infectious contacts.
 - [Push and Pull Transmission](transmission-sampling.md) — why pushing infection hazards from infectious agents gives the same outcomes as susceptibles pulling from their neighbors, and how `epiworld` picks the cheaper of the two at each step.
 - [Quarantine, Isolation, and Contact Tracing](quarantine-isolation-and-contact-tracing.md) — statuses, reactions and the layers' contact logs.
+- [Quarantine Models from Their Parts](quarantine-models.md) — the contact-tracing intervention, the public-health statuses, and SEIR with quarantine rebuilt.
 - [Virus and Tool Distribution Functions](virus-and-tool-distribution.md) — placing viruses, tools, initial stages and groups with `assign`.
 
 ## Data and Analysis
