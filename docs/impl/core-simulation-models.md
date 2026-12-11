@@ -3,8 +3,8 @@ We provide a collection of pre-built epidemiological models that implement class
 The models included in the core codebase are:
 
 - **SIS, SIR, SIRD, SEIR, SEIRD, and SISD models**, which represent standard compartmental processes with increasing biological detail.
-- **`SEIRQuarantine`**, an SEIR model with detection, isolation, contact tracing (from the logs of its layers), and quarantine.
 - **Disease-specific and specialized variants**, including `MeaslesMixing`, `MeaslesMixingRiskQuarantine`, `SIRLogit`, and `Surveillance`.
+- **Quarantine and contact tracing** are not a model but an intervention (`InterventionContactTracing`) and the public-health statuses (`set_public_health()`); [Quarantine Models from Their Parts](quarantine-models.md) builds the SEIR model with quarantine, isolation and tracing that `ModelSEIRQuarantine` was.
 - **Supporting modules**, including `globalevents.hpp`, which provides tools for defining time-dependent interventions.
 
 Each model is built the way a user builds one (see [Extending the Library with Models](extending-the-library-with-models.md)): its constructor declares the virus's stages and transitions and, for the models with quarantine or isolation, the statuses. The diagram of each model (`include/epiworld/models/<model>.mmd`) is drawn from those declarations by `make diagrams`, and any model can draw its own with `model.draw_natural_history()` (a mermaid flowchart). The registered models can also be built by name (`ModelRegistry::make_model()`).
@@ -150,39 +150,6 @@ model.add_layer(mixing);
 
 A mixing layer draws distinct contacts: an agent meets each other agent at most once a day. Every agent of a group counts in its contacts (everyone can be met), and only agents in an infectious stage transmit. Layers combine: a household layer and a community contact matrix in the same model are exposures of one draw.
 
-## SEIRQuarantine Model
-
-An SEIR model with detection, isolation, contact tracing, quarantine and hospitalization, on any layers. Its stages are Susceptible, Exposed, Infected, Severe and Recovered; its statuses are Free, Quarantined, Isolated and Hospitalized, so an agent can be, e.g., (Quarantined, Exposed). At reset, the model turns tracing on for each of its layers (`ContactLayer::enable_tracing()`); when an infected agent is detected, its contacts in every layer's log within the tracing window are traced, and those willing to comply are quarantined (or isolated, if infected). Isolated, quarantined and hospitalized agents are out of every layer (those statuses have contact weight 0): they are not met and do not transmit, and in a mixing layer their group's contacts go to the others.
-
-**Constructor:**
-```cpp
-ModelSEIRQuarantine(
-    const std::string & vname,
-    epiworld_fast_uint n,
-    epiworld_double prevalence,
-    epiworld_double transmission_prob,
-    epiworld_double latent_period,
-    epiworld_double recovery_rate,
-    epiworld_double hospitalization_rate,
-    epiworld_double hospitalization_period,
-    epiworld_double detection_delay,
-    epiworld_fast_int quarantine_period,
-    epiworld_double quarantine_willingness,
-    epiworld_double isolation_willingness,
-    epiworld_fast_int isolation_period,
-    epiworld_double contact_tracing_prob = 1.0,
-    epiworld_fast_uint contact_tracing_window = 4u
-);
-```
-
-**Policy parameters:**
-- "Detection delay": mean days infected before detection (0 detects at once, a negative value never).
-- "Quarantine period" and "Isolation period": days of quarantine (from tracing) and isolation (from onset); a negative value turns them off.
-- "Quarantine willingness" and "Isolation willingness": the probability that an agent complies (drawn once per agent and run).
-- "Contact tracing probability": the probability that a contact is traced.
-- "Contact tracing window": days before detection whose contacts are traced.
-- "Hospitalization rate" and "Hospitalization period": daily probability of hospitalization while infected; mean days in hospital.
-
 ## SIRLogit Model
 
 The SIRLogit model uses logistic regression to determine infection and recovery probabilities as functions of covariates rather than fixed rates. This allows behavioral, demographic, or contextual effects to influence transitions.
@@ -245,4 +212,5 @@ ModelSURV(
 - [Mixing by Group](mixing-and-entity-distribution.md) — contact matrices and the mixing layer.
 - [Sampling Contacts](sampling-contacts.md) — how a mixing layer draws contacts using binomial sampling.
 - [Virus and Tool Distribution Functions](virus-and-tool-distribution.md) — mechanisms for distributing viruses and tools to agents.
-- [Quarantine, Isolation, and Contact Tracing](quarantine-isolation-and-contact-tracing.md) — quarantine and isolation dynamics used by `SEIRQuarantine` and the measles models.
+- [Quarantine Models from Their Parts](quarantine-models.md) — SEIR with quarantine, isolation and contact tracing, built from the disease, the statuses and the contact-tracing intervention.
+- [Quarantine, Isolation, and Contact Tracing](quarantine-isolation-and-contact-tracing.md) — quarantine and isolation dynamics used by the measles models.

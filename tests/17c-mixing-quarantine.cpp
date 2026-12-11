@@ -1,4 +1,5 @@
 #include "tests.hpp"
+#include "../examples/26-seir-quarantine/seir_quarantine.hpp"
 
 using namespace epiworld;
 
@@ -13,9 +14,10 @@ EPIWORLD_TEST_CASE(
     size_t n_seeds = 10;
     size_t nsims = 400;
 
-    epimodels::ModelSEIRQuarantine model(
+    Model model(n);
+    SEIRQuarantine::build(
+        model,
         "Flu", // std::string vname,
-        n, // epiworld_fast_uint n,
         0.01,  // epiworld_double prevalence,
         0.5,   // epiworld_double transmission_prob,
         4.0,   // epiworld_double latent_period,
@@ -85,7 +87,7 @@ EPIWORLD_TEST_CASE(
     // A cell is a (stage, status) pair: stage * 4 + status. The share of the
     // agents in a cell who are in a given stage the next day, whatever their
     // status then:
-    using MQ = epimodels::ModelSEIRQuarantine;
+    using MQ = SEIRQuarantine;
     auto C = [](int s, int k) { return static_cast< size_t >(s * 4 + k); };
     const size_t ns = model.get_n_states();
     auto to_stage = [&](size_t from, int s) {
@@ -118,15 +120,14 @@ EPIWORLD_TEST_CASE(
     model.run_multiple(
         60, 100, 321,
         [&](size_t, Model * m) -> void {
-            auto * mq = static_cast< MQ * >(m);
-            for (auto x : mq->get_agent_quarantine_triggered())
-                n_detected += (x != 0u) ? 1.0 : 0.0;
             std::vector< int > date, counts;
             std::vector< std::string > name;
             m->get_db().get_hist_transitions(date, name, counts);
             for (size_t k = 0u; k < date.size(); ++k)
             {
-                if (name[k] == "Exposed -> Infected")
+                if (name[k] == "Isolated")
+                    n_detected += counts[k];
+                else if (name[k] == "Exposed -> Infected")
                     n_free_onsets += counts[k];
                 else if (name[k] == "Onset in quarantine")
                     n_free_onsets -= counts[k];

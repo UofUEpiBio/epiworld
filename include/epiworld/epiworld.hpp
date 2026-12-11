@@ -94,6 +94,7 @@ namespace epiworld {
     #include "agentssample-bones.hpp"
     #include "globalevents/quarantinetrigger-bones.hpp"
     #include "globalevents/bubbles-bones.hpp"
+    #include "globalevents/contacttracing-bones.hpp"
 
     // Classes with their member functions (they come before the other
     // member functions, which use them), and the graphs they build on
@@ -125,6 +126,7 @@ namespace epiworld {
     #include "tools/vaccine.hpp"
     #include "globalevents/quarantinetrigger-meat.hpp"
     #include "globalevents/bubbles-meat.hpp"
+    #include "globalevents/contacttracing-meat.hpp"
 
     #include "registry-bones.hpp"
     #include "registry-meat.hpp"

@@ -48,7 +48,6 @@ nav:
         - SIS: epiworld/classModelSIS.md
         - SIR: epiworld/classModelSIR.md
         - SEIR: epiworld/classModelSEIR.md
-        - SEIR Quarantine: epiworld/classModelSEIRQuarantine.md
     - Models with Death Compartment:
         - SIRD: epiworld/classModelSIRD.md
         - SISD: epiworld/classModelSISD.md
@@ -105,6 +104,7 @@ nav:
     - Generation Interval and Reproductive Number Calculation: impl/generation-interval-and-reproductive-number.md
     - Events and Multi-Event Handling: impl/events-and-multi-event-handling.md
     - Quarantine, Isolation, and Contact Tracing: impl/quarantine-isolation-and-contact-tracing.md
+    - Quarantine Models from Their Parts: impl/quarantine-models.md
     - Sampling Contacts: impl/sampling-contacts.md
     - Push and Pull Transmission: impl/transmission-sampling.md
     - Combining Exposures: impl/combining-exposures.md

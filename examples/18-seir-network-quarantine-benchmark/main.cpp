@@ -1,4 +1,5 @@
 #include "../../include/epiworld/epiworld.hpp"
+#include "../26-seir-quarantine/seir_quarantine.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -60,7 +61,7 @@ int main() {
     const int    isolation_period       = 10;
 
     // -------------------------------------------------------------------
-    // Benchmark: ModelSEIRQuarantine on a mixing layer and on a network
+    // Benchmark: SEIR with quarantine on a mixing layer and on a network
     // -------------------------------------------------------------------
     std::printf("=== Benchmark: SEIRQuarantine, mixing layer vs network ===\n");
     std::printf("Population: %zu agents in %zu groups of %zu\n",
@@ -83,9 +84,10 @@ int main() {
 
     // Mixing layer: groups of consecutive agents
     {
-        epimodels::ModelSEIRQuarantine model_mix(
+        Model model_mix(n_total);
+        SEIRQuarantine::build(
+            model_mix,
             "Flu",
-            static_cast<epiworld_fast_uint>(n_total),
             prevalence,
             transmission_prob * .9,
             latent_period,
@@ -136,9 +138,10 @@ int main() {
     // Network layer: a stochastic block model with the same mixing
     // -------------------------------------------------------------------
     {
-        epimodels::ModelSEIRQuarantine model_net(
+        Model model_net(n_total);
+        SEIRQuarantine::build(
+            model_net,
             "Flu",
-            n_groups * group_size,
             prevalence,
             transmission_prob,
             latent_period,

@@ -1,4 +1,5 @@
 #include "tests.hpp"
+#include "../examples/26-seir-quarantine/seir_quarantine.hpp"
 
 using namespace epiworld;
 
@@ -10,9 +11,10 @@ EPIWORLD_TEST_CASE("SEIRMixingQuarantine", "[SEIR-mixing-quarantine]") {
         0.0, 0.0, 40.0
     };
 
-    epimodels::ModelSEIRQuarantine model(
+    Model model(10000);
+    SEIRQuarantine::build(
+        model,
         "Flu", // std::string vname,
-        10000, // epiworld_fast_uint n,
         0.01,  // epiworld_double prevalence,
         1.0,   // epiworld_double transmission_prob,
         2.0,   // epiworld_double latent_period,
@@ -47,7 +49,7 @@ EPIWORLD_TEST_CASE("SEIRMixingQuarantine", "[SEIR-mixing-quarantine]") {
 
     for (const Agent & a : model.get_agents())
     {
-        if (model.get_stage(a) != epimodels::ModelSEIRQuarantine::SUSCEPTIBLE)
+        if (model.get_stage(a) != SEIRQuarantine::SUSCEPTIBLE)
         {
             if (mixing.get_group(a.get_id()) == 0)
             {
@@ -91,7 +93,7 @@ EPIWORLD_TEST_CASE("SEIRMixingQuarantine", "[SEIR-mixing-quarantine]") {
         {
             continue;
         }
-        else if (model.get_stage(a) != epimodels::ModelSEIRQuarantine::SUSCEPTIBLE)
+        else if (model.get_stage(a) != SEIRQuarantine::SUSCEPTIBLE)
         {
             if (mixing.get_group(a.get_id()) == 1)
             {
@@ -117,7 +119,7 @@ EPIWORLD_TEST_CASE("SEIRMixingQuarantine", "[SEIR-mixing-quarantine]") {
 
     // Everyone ends recovered or severe (in hospital), none of them free
     // and severe, quarantined or isolated
-    using MQ = epimodels::ModelSEIRQuarantine;
+    using MQ = SEIRQuarantine;
     int n_done = 0;
     for (const auto & a : model.get_agents())
     {

@@ -525,6 +525,15 @@ inline int Model::get_status(const Agent & agent) const
     return nh_status_of(agent.state);
 }
 
+inline int Model::get_status_start_of_day(const Agent & agent) const
+{
+    if (tracks.empty())
+        throw std::logic_error("The model has no natural history.");
+    return (st && (agent.state_last_changed == today())) ?
+        nh_status_sod[static_cast< size_t >(agent.id)] :
+        nh_status_of(agent.state);
+}
+
 inline int Model::transition_id(std::string_view name, int disease) const
 {
 

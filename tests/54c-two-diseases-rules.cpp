@@ -1,4 +1,5 @@
 #include "tests.hpp"
+#include "../examples/26-seir-quarantine/seir_quarantine.hpp"
 
 using namespace epiworld;
 
@@ -165,8 +166,10 @@ EPIWORLD_TEST_CASE("Rules of several diseases", "[two-diseases]") {
     // second disease, held by everyone, does not exempt contacts from the
     // model's quarantine (only a tool for the model's disease does)
     auto quarantined = [](const std::string & target) {
-        epimodels::ModelSEIRQuarantine m(
-            "Flu", 3000u, 0.01, 0.1, 3.0, 0.2, 0.0, 4.0,
+        Model m(3000u);
+        SEIRQuarantine::build(
+            m,
+            "Flu", 0.01, 0.1, 3.0, 0.2, 0.0, 4.0,
             1.0, 7, 1.0, 1.0, 7, 1.0, 4u
         );
         m.verbose_off();

@@ -6341,6 +6341,19 @@ public:
     virtual void operator()(Model * m, int day);
 
     /**
+     * @brief Settings the run needs from its first step.
+     *
+     * @details Called by `Model::reset()` before anything else is reset, in
+     * the order the events were added: the layers are reset after it, so an
+     * event that changes them (e.g., turning a layer's tracing on, which the
+     * layer must know when it starts the run) does it here. The default does
+     * nothing.
+     *
+     * @param m The model the event belongs to.
+     */
+    virtual void prepare(Model * m);
+
+    /**
      * @brief Prepare the event for a run.
      *
      * @details Called by `Model::reset()` at the end of every reset, i.e. once
@@ -7616,6 +7629,10 @@ public:
 
     /// The status of an agent.
     int get_status(const Agent & agent) const;
+
+    /// The status the agent had at the start of today (its status now if it
+    /// has not changed today).
+    int get_status_start_of_day(const Agent & agent) const;
 
     /**
      * @brief Sets the model's statuses (see `Statuses`): where agents are,
@@ -9852,6 +9869,452 @@ public:
 ////////////////////////////////////////////////////////////////////////////////
 
  End of -./include/epiworld/globalevents/bubbles-bones.hpp-
+
+////////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////*/
+
+
+/*//////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////
+
+ Start of -./include/epiworld/globalevents/contacttracing-bones.hpp-
+
+////////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////*/
+
+
+#ifndef EPIWORLD_GLOBALEVENTS_CONTACTTRACING_BONES_HPP
+#define EPIWORLD_GLOBALEVENTS_CONTACTTRACING_BONES_HPP
+
+// Standard library headers are included at global scope by epiworld.hpp; this
+// file is only ever included from within `namespace epiworld`.
+// (already included include/epiworld/globalevents/../config.hpp)
+
+/**
+ * @brief A stage of a disease, by name or by id (explicit: a name is never
+ * taken for an id, nor the reverse).
+ * @ingroup globalevents
+ */
+class StageRef {
+public:
+    std::string name; ///< The stage's label ("" if given by id)
+    int id = -1;      ///< The stage's id (-1 if given by name)
+
+    StageRef() = default;
+    StageRef(int stage_id) : id(stage_id) {}
+    StageRef(std::string label) : name(std::move(label)) {}
+    StageRef(const char * label) : name(label) {}
+
+    /// Whether neither a name nor an id was given.
+    bool empty() const { return name.empty() && (id < 0); }
+
+    /// The stage's id in a natural history (throws if there is no such stage).
+    int resolve(const NaturalHistory & nh) const;
+};
+
+/// Who is quarantined by the case's contacts: the order of the scopes is
+/// their priority (see `InterventionContactTracing`).
+enum class TraceScope : int { everyone = 0, contacts = 1, group = 2 };
+
+/// From which day a free agent in the detected stage can be detected.
+enum class DetectionStart {
+    onset_day,      ///< The day it enters the stage
+    day_after_onset ///< The day after
+};
+
+/// What the days of the contacts' window are counted from.
+enum class TraceWindow {
+    since_detection, ///< A contact counts if `today - date <= window`
+    around_onset     ///< A contact counts if `|onset - date| <= window`
+};
+
+/// When an agent's willingness to quarantine is drawn.
+enum class WillingnessDraw {
+    once_per_run, ///< At the start of the run, for every agent
+    per_event     ///< Each time the agent is to be quarantined
+};
+
+/// A case: an agent whose detection started contact tracing.
+struct ContactTracingCase {
+    size_t agent;         ///< The agent's id
+    int date_infectious;  ///< The day public health considers it infectious
+};
+
+/**
+ * @brief Contact tracing, quarantine and isolation: one global event for the
+ * loops the quarantine models used to repeat.
+ * @ingroup globalevents
+ *
+ * @details Every day, after the model's transitions, the intervention
+ *
+ * 1. **detects** cases among the agents (in id order): free agents of the
+ *    disease in the detected stage, each with the daily probability
+ *    `1 / delay` (`detection_delay()`; negative: never; 0: at once, with no
+ *    random draw), from the day of the onset or the day after
+ *    (`detection_starts()`); and, as extra triggers, an agent entering a
+ *    stage that day (`case_on_entering()`), entering the detected stage while
+ *    quarantined (`case_on_onset_in_quarantine()`), or entering it while free
+ *    once tracing has started, with a probability
+ *    (`case_after_tracing_started()`). A detected free agent is isolated
+ *    (fires "Isolated") if isolation is on (`isolation_period()` not
+ *    negative) and it is willing (`isolation_willingness()`, drawn once per
+ *    run). Each case, in the order it happened, is recorded with the day it
+ *    is considered infectious (`infectious_since()`; default: the onset),
+ *    for interventions that read it (`get_cases()`);
+ * 2. **traces**, case after case, who is found, by the scopes that are on
+ *    (each has its own quarantine period, evaluated for the case; a
+ *    negative period turns the scope off): the case's group in a mixing layer (`trace_group()`), the case's
+ *    contacts in the logs of the traced layers (`trace_contacts()`), and
+ *    everyone (`trace_everyone()`). The contacts of a case are drawn in this
+ *    order: found with the success probability, then the window, and the
+ *    agent's filters come when acting. An agent found by several scopes or
+ *    cases has the highest scope (group over contacts over everyone) and,
+ *    among the cases that found it by that scope, the longest period;
+ * 3. **acts** on each agent found, once: a free agent in one of the
+ *    `quarantine_stages()` that is not exempt (`exempt_tools()`,
+ *    `exempt_if_protected()`) and willing (`quarantine_willingness()`) is
+ *    quarantined (fires "Quarantined", for the period of its scope: see
+ *    `quarantine_duration()`); one in the detected stage is isolated if
+ *    isolation is on and it is willing.
+ *
+ * Every number is a `Value`: a number, a model parameter's name (read when
+ * used, so it can change between runs), or a function. The model must have
+ * statuses with the external transitions "Quarantined" and "Isolated" (see
+ * `public_health_statuses()`). Several diseases: detection and tracing follow
+ * the intervention's disease only.
+ *
+ * **Layers.** The intervention turns tracing on, at the start of every run,
+ * for the layers it reads (`trace_layers()`; default every layer) when
+ * `trace_contacts()` is on.
+ *
+ * **Random streams.** Willingness is drawn at the end of `Model::reset()`,
+ * agent by agent: quarantine, then isolation (a draw only for each willingness
+ * given).
+ *
+ * **Where the state lives.** The intervention is the model's global event, so
+ * every copy of a model (and each thread of `run_multiple()`) owns its state.
+ * Find it with `get_from()`:
+ *
+ * @code{.cpp}
+ * InterventionContactTracing ct("Flu");
+ * ct.detected_stage("Infected")
+ *   .detection_delay("Detection delay")
+ *   .isolation_period("Isolation period")
+ *   .quarantine_stages({"Susceptible", "Exposed"})
+ *   .trace_contacts("Quarantine period", "Contact tracing window",
+ *       TraceWindow::since_detection, "Contact tracing probability");
+ * model.add_globalevent(ct);
+ * @endcode
+ */
+class InterventionContactTracing final : public GlobalEvent {
+private:
+
+    std::string disease;
+
+    // Detection
+    StageRef detected;
+    Value delay;
+    DetectionStart start = DetectionStart::day_after_onset;
+    bool needs_isolation = false;
+    std::vector< StageRef > entering;
+    bool onset_in_quarantine = false;
+    Value after_started;
+    ValueFun infectious_since_fun;
+
+    // Isolation, willingness
+    Value isolation;
+    Value isolation_will;
+    Value quarantine_will;
+    WillingnessDraw quarantine_draw = WillingnessDraw::once_per_run;
+
+    // Who is quarantined
+    std::vector< StageRef > quarantine_stages_;
+    std::vector< std::string > exempt;
+    bool exempt_protected = false;
+
+    // The scopes
+    std::vector< std::string > layers;
+    struct Contacts {
+        Value period;
+        Value window;
+        Value success;
+        TraceWindow anchor = TraceWindow::since_detection;
+    };
+    std::optional< Contacts > contacts;
+    std::string group_layer;
+    Value group_period;
+    Value everyone_period;
+
+    // Resolved at reset
+    int did = -1;
+    int detected_id = -1;
+    std::vector< int > entering_id;
+    std::vector< int > quarantine_id;
+    int free_status = 0;
+    int quarantined_status = 0;
+    int tr_quarantined = -1;
+    int tr_isolated = -1;
+    std::vector< size_t > traced_layers;
+
+    // This run's state
+    std::vector< bool > willing_quarantine;
+    std::vector< bool > willing_isolation;
+    std::vector< int > case_episode;   ///< Episode of the agent's last case (0: none)
+    std::vector< int > period;         ///< Days of the quarantine set for the agent (-1: none)
+    std::vector< ContactTracingCase > cases;
+    bool tracing_started = false;
+    std::vector< int > found_scope;    ///< Highest scope that found the agent (-1: none)
+    std::vector< int > found_period;   ///< That scope's period, from the case that found it
+    std::vector< size_t > found;       ///< Agents found today, in order
+
+    void check(const Model & model) const;
+    void isolate_if_on(Agent & agent, Model * model);
+    void add_case(Agent & agent, Model * model);
+    void find(size_t id, TraceScope scope, int days);
+    void trace(const ContactTracingCase & c, Model * model);
+    void act(Model * model);
+    bool is_exempt(Agent & agent, Model * model) const;
+
+public:
+
+    /**
+     * @param disease_name The disease it follows (by name).
+     * @param name The event's name (the model finds the intervention by it).
+     */
+    explicit InterventionContactTracing(
+        std::string disease_name,
+        std::string name = "Contact tracing"
+    );
+
+    /// @name Detection
+    ///@{
+    /// The stage that is detected, by name or id (required).
+    InterventionContactTracing & detected_stage(StageRef stage);
+    /// Mean days until a free agent in the detected stage is detected
+    /// (negative: never; 0: at once, with no draw).
+    InterventionContactTracing & detection_delay(Value days);
+    InterventionContactTracing & detection_starts(DetectionStart from);
+    /// Detection by the delay needs isolation on (`isolation_period()` not
+    /// negative).
+    InterventionContactTracing & detection_needs_isolation(bool yes = true);
+    /// An agent entering `stage` (that day) is a case, even if its infection
+    /// was detected before.
+    InterventionContactTracing & case_on_entering(StageRef stage);
+    /// An agent entering the detected stage while quarantined is a case.
+    InterventionContactTracing & case_on_onset_in_quarantine(bool yes = true);
+    /// Once a day has had a case, a free agent entering the detected stage is
+    /// a case with this probability (and is isolated, if isolation is on).
+    InterventionContactTracing & case_after_tracing_started(Value probability);
+    /// The day a case is considered infectious (truncated to a day); default:
+    /// the day it entered the detected stage.
+    InterventionContactTracing & infectious_since(ValueFun date);
+    ///@}
+
+    /// @name Isolation and willingness
+    ///@{
+    /// Days of isolation of the detected (negative: no isolation). Only
+    /// whether it is on matters here: the status's rule counts the days.
+    InterventionContactTracing & isolation_period(Value days);
+    /// Probability that an agent isolates, drawn once per run (default:
+    /// everyone is willing, with no draw).
+    InterventionContactTracing & isolation_willingness(Value probability);
+    /// Probability that an agent quarantines (default: everyone is willing,
+    /// with no draw).
+    InterventionContactTracing & quarantine_willingness(
+        Value probability,
+        WillingnessDraw when = WillingnessDraw::once_per_run
+    );
+    ///@}
+
+    /// @name Who is quarantined
+    ///@{
+    /// The stages (of the disease) whose free agents are quarantined when
+    /// found; a found agent in the detected stage is isolated instead.
+    InterventionContactTracing & quarantine_stages(std::vector< StageRef > stages);
+    /// Agents with a tool of one of these names are not quarantined.
+    InterventionContactTracing & exempt_tools(std::vector< std::string > names);
+    /// Agents with a tool that targets the disease are not quarantined.
+    InterventionContactTracing & exempt_if_protected(bool yes = true);
+    ///@}
+
+    /// @name The scopes
+    ///@{
+    /// The layers whose logs are read (default: every layer).
+    InterventionContactTracing & trace_layers(std::vector< std::string > names);
+    /// The case's contacts in the logs: quarantined for `period` days
+    /// (negative: off), each found with probability `success` if within
+    /// `window` days (see `TraceWindow`).
+    InterventionContactTracing & trace_contacts(
+        Value period,
+        Value window,
+        TraceWindow anchor,
+        Value success = Value(1.0)
+    );
+    /// The case's group in the mixing layer `layer`.
+    InterventionContactTracing & trace_group(std::string layer, Value period);
+    /// Everyone.
+    InterventionContactTracing & trace_everyone(Value period);
+    ///@}
+
+    /// Today's cases, in the order they happened (cleared every day; empty
+    /// before the first day).
+    const std::vector< ContactTracingCase > & get_cases() const { return cases; }
+
+    /// Days of quarantine set for the agent this run (-1: none).
+    int get_quarantine_period(size_t agent_id) const { return period.at(agent_id); }
+
+    /// Who is willing to quarantine and to isolate this run (empty: all).
+    const std::vector< bool > & get_quarantine_willingness() const
+    {
+        return willing_quarantine;
+    }
+    const std::vector< bool > & get_isolation_willingness() const
+    {
+        return willing_isolation;
+    }
+
+    /**
+     * @brief The duration of "Quarantine ends": the days set for the agent by
+     * the intervention called `event_name` of its model.
+     */
+    static Duration quarantine_duration(std::string event_name = "Contact tracing");
+
+    /// The intervention of the model called `name` (`nullptr`: none).
+    static InterventionContactTracing * get_from(
+        Model & model,
+        const std::string & name = "Contact tracing"
+    );
+
+    void operator()(Model * m, int day) override;
+    void prepare(Model * m) override;
+    void reset(Model * m) override;
+    std::unique_ptr< GlobalEvent > clone_ptr() const override;
+
+};
+
+class PublicHealth;
+
+inline Statuses public_health_statuses(
+    const Model & model,
+    const PublicHealth & spec
+);
+
+inline void public_health_links(
+    Model & model,
+    const PublicHealth & spec
+);
+
+/**
+ * @brief What `public_health_statuses()` needs: the disease, the stage of the
+ * onset, and the rules that count days.
+ * @ingroup globalevents
+ *
+ * @details The statuses (Free, Quarantined, Isolated, Hospitalized) take their
+ * agents out of every layer by default (contact weight 0); change it with
+ * `contact_weights()`, e.g. Quarantined at 1 to quarantine from one layer only
+ * (with `ContactLayer::exclude_status()`).
+ */
+class PublicHealth {
+private:
+
+    friend Statuses public_health_statuses(const Model &, const PublicHealth &);
+    friend void public_health_links(Model &, const PublicHealth &);
+
+    std::string disease;
+    StageRef onset;
+    Value isolation_days;
+    StageRef severe;
+    Duration quarantine_days = InterventionContactTracing::quarantine_duration();
+    double quarantined = 0.0;
+    double isolated = 0.0;
+    double hospitalized = 0.0;
+
+public:
+
+    /**
+     * @param disease_name The disease (by name).
+     * @param onset_stage Its stage whose entry, while quarantined, isolates the
+     * agent, and from which the days of isolation count.
+     * @param isolation_period Days of isolation from the onset.
+     */
+    PublicHealth(
+        std::string disease_name,
+        StageRef onset_stage,
+        Value isolation_period
+    ) :
+        disease(std::move(disease_name)),
+        onset(std::move(onset_stage)),
+        isolation_days(std::move(isolation_period))
+    {}
+
+    /// The stage that needs hospital care: entering it admits the agent (and
+    /// records a hospitalization), and leaving it discharges the agent.
+    PublicHealth & severe_stage(StageRef stage)
+    {
+        severe = std::move(stage);
+        return *this;
+    }
+
+    /// The duration of "Quarantine ends" (default: what the intervention
+    /// sets, see `InterventionContactTracing::quarantine_duration()`).
+    PublicHealth & quarantine_period(Duration days)
+    {
+        quarantine_days = std::move(days);
+        return *this;
+    }
+
+    /// The statuses' contact weights (default 0: out of every layer).
+    PublicHealth & contact_weights(
+        double quarantined_weight,
+        double isolated_weight,
+        double hospitalized_weight
+    )
+    {
+        quarantined  = quarantined_weight;
+        isolated     = isolated_weight;
+        hospitalized = hospitalized_weight;
+        return *this;
+    }
+
+};
+
+/**
+ * @brief The public-health statuses and their rules.
+ * @ingroup globalevents
+ *
+ * @details Free, Quarantined, Isolated and Hospitalized, with the transitions
+ * "Quarantined" and "Isolated" (external: the intervention fires them),
+ * "Quarantine ends", "Onset in quarantine", "Isolation ends", and, with a
+ * severe stage, "Admitted" and "Discharged". The model needs the disease
+ * (`Model::add_virus()`) before the call. Add what else the model needs, then
+ * `Model::set_statuses()` and `public_health_links()`; or call
+ * `set_public_health()` for both.
+ */
+inline Statuses public_health_statuses(
+    const Model & model,
+    const PublicHealth & spec
+);
+
+/// The reactions that link the disease and the statuses (onset in quarantine
+/// isolates; entering the severe stage admits and records a hospitalization;
+/// leaving it discharges). Call it after `Model::set_statuses()`.
+inline void public_health_links(
+    Model & model,
+    const PublicHealth & spec
+);
+
+/// `public_health_statuses()`, `Model::set_statuses()` and
+/// `public_health_links()`.
+inline void set_public_health(
+    Model & model,
+    const PublicHealth & spec
+);
+
+#endif
+/*//////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////
+
+ End of -./include/epiworld/globalevents/contacttracing-bones.hpp-
 
 ////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////*/
@@ -17182,6 +17645,11 @@ inline void GlobalEvent::operator()(Model * m, int day)
 
 }
 
+inline void GlobalEvent::prepare(Model *)
+{
+    return;
+}
+
 inline void GlobalEvent::reset(Model *)
 {
     return;
@@ -19608,6 +20076,10 @@ inline std::map<std::string, epiworld_double> Model::params() const
 
 inline void Model::reset() {
 
+    // Global events set the run's settings first (e.g., a layer's tracing,
+    // which the layers read when they reset)
+    for (auto & event : globalevents)
+        event->prepare(this);
 
     // Restablishing people
     pb = Progress(ndays, 80);
@@ -24967,6 +25439,15 @@ inline int Model::get_status(const Agent & agent) const
     return nh_status_of(agent.state);
 }
 
+inline int Model::get_status_start_of_day(const Agent & agent) const
+{
+    if (tracks.empty())
+        throw std::logic_error("The model has no natural history.");
+    return (st && (agent.state_last_changed == today())) ?
+        nh_status_sod[static_cast< size_t >(agent.id)] :
+        nh_status_of(agent.state);
+}
+
 inline int Model::transition_id(std::string_view name, int disease) const
 {
 
@@ -26595,6 +27076,733 @@ inline std::unique_ptr< GlobalEvent > Bubbles::clone_ptr() const
 //////////////////////////////////////////////////////////////////////////////*/
 
 
+/*//////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////
+
+ Start of -./include/epiworld/globalevents/contacttracing-meat.hpp-
+
+////////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////*/
+
+
+#ifndef EPIWORLD_GLOBALEVENTS_CONTACTTRACING_MEAT_HPP
+#define EPIWORLD_GLOBALEVENTS_CONTACTTRACING_MEAT_HPP
+
+// Standard library headers are included at global scope by epiworld.hpp (this
+// file is included from within `namespace epiworld`, so system headers must not
+// be re-included here).
+// (already included include/epiworld/globalevents/contacttracing-bones.hpp)
+
+inline int StageRef::resolve(const NaturalHistory & nh) const
+{
+    if (empty())
+        throw std::logic_error("A stage is needed, by name or by id.");
+    if (!name.empty())
+        return nh.stage_id(name);
+    if (static_cast< size_t >(id) >= nh.get_n_stages())
+        throw std::range_error(
+            "There is no stage " + std::to_string(id) + " in the disease \"" +
+            nh.get_name() + "\"."
+        );
+    return id;
+}
+
+inline InterventionContactTracing::InterventionContactTracing(
+    std::string disease_name,
+    std::string name
+) : GlobalEvent(nullptr, std::move(name)), disease(std::move(disease_name))
+{
+}
+
+inline InterventionContactTracing & InterventionContactTracing::detected_stage(
+    StageRef stage
+)
+{
+    detected = std::move(stage);
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::detection_delay(
+    Value days
+)
+{
+    delay = std::move(days);
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::detection_starts(
+    DetectionStart from
+)
+{
+    start = from;
+    return *this;
+}
+
+inline InterventionContactTracing &
+InterventionContactTracing::detection_needs_isolation(bool yes)
+{
+    needs_isolation = yes;
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::case_on_entering(
+    StageRef stage
+)
+{
+    entering.push_back(std::move(stage));
+    return *this;
+}
+
+inline InterventionContactTracing &
+InterventionContactTracing::case_on_onset_in_quarantine(bool yes)
+{
+    onset_in_quarantine = yes;
+    return *this;
+}
+
+inline InterventionContactTracing &
+InterventionContactTracing::case_after_tracing_started(Value probability)
+{
+    after_started = std::move(probability);
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::infectious_since(
+    ValueFun date
+)
+{
+    infectious_since_fun = std::move(date);
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::isolation_period(
+    Value days
+)
+{
+    isolation = std::move(days);
+    return *this;
+}
+
+inline InterventionContactTracing &
+InterventionContactTracing::isolation_willingness(Value probability)
+{
+    isolation_will = std::move(probability);
+    return *this;
+}
+
+inline InterventionContactTracing &
+InterventionContactTracing::quarantine_willingness(
+    Value probability,
+    WillingnessDraw when
+)
+{
+    quarantine_will = std::move(probability);
+    quarantine_draw = when;
+    return *this;
+}
+
+inline InterventionContactTracing &
+InterventionContactTracing::quarantine_stages(std::vector< StageRef > stages)
+{
+    quarantine_stages_ = std::move(stages);
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::exempt_tools(
+    std::vector< std::string > names
+)
+{
+    exempt = std::move(names);
+    return *this;
+}
+
+inline InterventionContactTracing &
+InterventionContactTracing::exempt_if_protected(bool yes)
+{
+    exempt_protected = yes;
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::trace_layers(
+    std::vector< std::string > names
+)
+{
+    layers = std::move(names);
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::trace_contacts(
+    Value period_,
+    Value window,
+    TraceWindow anchor,
+    Value success
+)
+{
+    contacts = Contacts{
+        std::move(period_), std::move(window), std::move(success), anchor
+    };
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::trace_group(
+    std::string layer,
+    Value period_
+)
+{
+    group_layer  = std::move(layer);
+    group_period = std::move(period_);
+    return *this;
+}
+
+inline InterventionContactTracing & InterventionContactTracing::trace_everyone(
+    Value period_
+)
+{
+    everyone_period = std::move(period_);
+    return *this;
+}
+
+inline Duration InterventionContactTracing::quarantine_duration(
+    std::string event_name
+)
+{
+    return Duration(DurationFun(
+        [event_name](Agent & agent, Model & model) -> int {
+
+            auto * ct = get_from(model, event_name);
+            if (ct == nullptr)
+                throw std::logic_error(
+                    "The quarantine lasts the days the intervention \"" +
+                    event_name + "\" sets, but the model has none by that name."
+                );
+
+            const int days = ct->get_quarantine_period(
+                static_cast< size_t >(agent.get_id())
+            );
+            if (days < 0)
+                throw std::logic_error(
+                    "Agent " + std::to_string(agent.get_id()) + " was "
+                    "quarantined, but not by the intervention \"" + event_name +
+                    "\", so no quarantine period was set for it."
+                );
+
+            return days;
+
+        }
+    ));
+}
+
+inline InterventionContactTracing * InterventionContactTracing::get_from(
+    Model & model,
+    const std::string & name
+)
+{
+    if (!model.has_globalevent(name))
+        return nullptr;
+    return dynamic_cast< InterventionContactTracing * >(
+        &model.get_globalevent(name)
+    );
+}
+
+inline std::unique_ptr< GlobalEvent > InterventionContactTracing::clone_ptr() const
+{
+    return std::make_unique< InterventionContactTracing >(*this);
+}
+
+inline void InterventionContactTracing::prepare(Model * m)
+{
+
+    // The layers whose logs are read, traced from the start of the run (the
+    // layers read it when they reset)
+    traced_layers.clear();
+    if (layers.empty())
+        for (size_t i = 0u; i < m->get_n_layers(); ++i)
+            traced_layers.push_back(i);
+    else
+        for (const auto & name : layers)
+            traced_layers.push_back(m->get_layer_id(name));
+
+    if (contacts)
+        for (size_t i : traced_layers)
+            if (!m->get_layer(i).is_tracing())
+                m->get_layer(i).enable_tracing();
+
+}
+
+inline void InterventionContactTracing::reset(Model * m)
+{
+
+    // What the options name
+    did = m->disease_id(disease);
+    const NaturalHistory & nh = *m->get_natural_history(did);
+    detected_id = detected.resolve(nh);
+
+    auto resolve = [&nh](const std::vector< StageRef > & refs) {
+        std::vector< int > ids;
+        for (const auto & r : refs)
+            ids.push_back(r.resolve(nh));
+        return ids;
+    };
+    entering_id   = resolve(entering);
+    quarantine_id = resolve(quarantine_stages_);
+
+    if (m->get_statuses() == nullptr)
+        throw std::logic_error(
+            "Contact tracing needs the model's statuses (see "
+            "public_health_statuses())."
+        );
+    free_status        = m->get_statuses()->stage_id("Free");
+    quarantined_status = m->get_statuses()->stage_id("Quarantined");
+    tr_quarantined     = m->transition_id("Quarantined");
+    tr_isolated        = m->transition_id("Isolated");
+
+    if (contacts || !group_layer.empty() || everyone_period.is_set())
+        if (quarantine_id.empty())
+            throw std::logic_error(
+                "Contact tracing needs the stages to quarantine "
+                "(quarantine_stages())."
+            );
+
+    if (!group_layer.empty() && (dynamic_cast< layer::Mixing * >(
+            &m->get_layer(group_layer)) == nullptr))
+        throw std::logic_error(
+            "The layer \"" + group_layer + "\" has no groups: trace_group() "
+            "needs a mixing layer."
+        );
+
+    // This run
+    const size_t n = m->size();
+    case_episode.assign(n, 0);
+    period.assign(n, -1);
+    found_scope.assign(n, -1);
+    found_period.assign(n, -1);
+    found.clear();
+    cases.clear();
+    tracing_started = false;
+
+    // Who is willing, drawn once per run, agent by agent: quarantine, then
+    // isolation
+    willing_quarantine.assign(n, true);
+    willing_isolation.assign(n, true);
+    const bool draw_q = quarantine_will.is_set() &&
+        (quarantine_draw == WillingnessDraw::once_per_run);
+    for (size_t i = 0u; i < n; ++i)
+    {
+        Agent & agent = m->get_agent(i);
+        if (draw_q)
+            willing_quarantine[i] = m->runif() < quarantine_will.eval(agent, *m);
+        if (isolation_will.is_set())
+            willing_isolation[i] = m->runif() < isolation_will.eval(agent, *m);
+    }
+
+}
+
+inline void InterventionContactTracing::isolate_if_on(
+    Agent & agent,
+    Model * model
+)
+{
+    if (
+        isolation.is_set() &&
+        (isolation.eval(agent, *model) >= 0.0) &&
+        willing_isolation[static_cast< size_t >(agent.get_id())]
+    )
+        model->fire(tr_isolated, agent);
+}
+
+inline void InterventionContactTracing::add_case(
+    Agent & agent,
+    Model * model
+)
+{
+    const size_t id = static_cast< size_t >(agent.get_id());
+    case_episode[id] = model->get_episode(id, did);
+    cases.push_back({
+        id,
+        infectious_since_fun ?
+            static_cast< int >(infectious_since_fun(agent, *model)) :
+            model->get_stage_entered(id, detected_id, did)
+    });
+}
+
+/// A period in whole days; any negative value is -1 (the scope is off)
+inline int quarantine_days(epiworld_double days)
+{
+    return (days < 0.0) ? -1 : static_cast< int >(std::lround(days));
+}
+
+inline void InterventionContactTracing::find(
+    size_t id,
+    TraceScope scope,
+    int days
+)
+{
+    const int sc = static_cast< int >(scope);
+    if (found_scope[id] < 0)
+        found.push_back(id);
+    if (sc > found_scope[id])
+        found_period[id] = days;
+    else if (sc == found_scope[id])
+        found_period[id] = std::max(found_period[id], days);
+    found_scope[id] = std::max(found_scope[id], sc);
+}
+
+inline void InterventionContactTracing::trace(
+    const ContactTracingCase & c,
+    Model * model
+)
+{
+
+    Agent & agent = model->get_agent(c.agent);
+
+    // Each scope's period is the case's (negative: the scope is off)
+    const auto days_of = [&](const Value & v) {
+        return quarantine_days(v.eval(agent, *model));
+    };
+
+    // The case's group
+    const int group_days = group_layer.empty() ? -1 : days_of(group_period);
+    if (group_days >= 0)
+    {
+        const auto & mixing = static_cast< const layer::Mixing & >(
+            model->get_layer(group_layer)
+        );
+        const size_t g = mixing.get_group(c.agent);
+        if (g != layer::Mixing::NO_GROUP)
+            for (size_t member : mixing.members_of(g))
+                find(member, TraceScope::group, group_days);
+    }
+
+    // The case's contacts: the success draw, then the window
+    const int contact_days = contacts ? days_of(contacts->period) : -1;
+    if (contact_days >= 0)
+    {
+
+        const epiworld_double success = contacts->success.eval(agent, *model);
+        const epiworld_double window  = contacts->window.eval(agent, *model);
+        const bool from_onset = contacts->anchor == TraceWindow::around_onset;
+        const int onset = model->get_stage_entered(c.agent, detected_id, did);
+
+        // In the order the layers were given (a log keeps each agent's last
+        // contacts only)
+        for (size_t layer_i : traced_layers)
+        {
+
+            auto & log = model->get_layer(layer_i).get_tracing();
+            const size_t n_contacts = std::min(
+                log.get_n_contacts(c.agent), log.get_max_contacts()
+            );
+
+            for (size_t contact_i = 0u; contact_i < n_contacts; ++contact_i)
+            {
+
+                if (model->runif() > success)
+                    continue;
+
+                auto [contact_id, contact_date] = log.get_contact(c.agent, contact_i);
+
+                const double days = from_onset ?
+                    std::abs(static_cast< double >(onset - contact_date)) :
+                    static_cast< double >(model->today() - contact_date);
+                if (days > window)
+                    continue;
+
+                find(contact_id, TraceScope::contacts, contact_days);
+
+            }
+
+        }
+
+    }
+
+}
+
+inline bool InterventionContactTracing::is_exempt(
+    Agent & agent,
+    Model * model
+) const
+{
+
+    for (const auto & name : exempt)
+        if (agent.has_tool(std::string_view(name)))
+            return true;
+
+    if (exempt_protected && (agent.get_n_tools() > 0u))
+        for (const auto & v : model->get_viruses())
+            if (v->get_disease() == did)
+                for (size_t k = 0u; k < agent.get_n_tools(); ++k)
+                    if (agent.get_tool(static_cast< int >(k))->targets(*v))
+                        return true;
+
+    return false;
+
+}
+
+inline void InterventionContactTracing::act(Model * model)
+{
+
+    for (size_t id : found)
+    {
+
+        found_scope[id] = -1;
+
+        Agent & agent = model->get_agent(id);
+        if (model->get_status(agent) != free_status)
+            continue;
+
+        const int s = model->get_stage(agent, did);
+        const bool is_case_stage = (s == detected_id);
+        if (
+            !is_case_stage &&
+            (std::find(quarantine_id.begin(), quarantine_id.end(), s) ==
+                quarantine_id.end())
+        )
+            continue;
+
+        if (is_exempt(agent, model))
+            continue;
+
+        if (quarantine_draw == WillingnessDraw::per_event)
+        {
+            if (
+                quarantine_will.is_set() &&
+                (model->runif() >= quarantine_will.eval(agent, *model))
+            )
+                continue;
+        }
+        else if (!willing_quarantine[id])
+            continue;
+
+        if (is_case_stage)
+        {
+            isolate_if_on(agent, model);
+            continue;
+        }
+
+        period[id] = found_period[id];
+        model->fire(tr_quarantined, agent);
+
+    }
+
+    found.clear();
+
+}
+
+inline void InterventionContactTracing::operator()(Model * m, int)
+{
+
+    const int today = m->today();
+    cases.clear();
+
+    // 1. The day's cases, in agent order
+    for (auto & agent : m->get_agents())
+    {
+
+        const size_t id = static_cast< size_t >(agent.get_id());
+        const int stage = m->get_stage(agent, did);
+
+        const bool in_detected = (stage == detected_id);
+        const bool entering_now =
+            std::find(entering_id.begin(), entering_id.end(), stage) !=
+                entering_id.end() &&
+            (m->get_stage_entered(id, stage, did) == today);
+        if (!in_detected && !entering_now)
+            continue;
+
+        // One detection per infection; entering a trigger stage is a case
+        // each time
+        const bool detected_before = case_episode[id] == m->get_episode(id, did);
+        if (!entering_now && (detected_before || !in_detected))
+            continue;
+
+        bool is_case = false;
+        if (in_detected && !detected_before)
+        {
+
+            const int status = m->get_status(agent);
+            const int onset  = m->get_stage_entered(id, detected_id, did);
+
+            // Detected by the delay
+            if (
+                delay.is_set() && (status == free_status) &&
+                ((start == DetectionStart::onset_day) || (onset < today)) &&
+                (!needs_isolation || (isolation.is_set() &&
+                    (isolation.eval(agent, *m) >= 0.0)))
+            )
+            {
+                const epiworld_double days = delay.eval(agent, *m);
+                is_case = (days >= 0.0) &&
+                    ((days == 0.0) || (m->runif() < 1.0 / days));
+                if (is_case)
+                    isolate_if_on(agent, m);
+            }
+
+            // Onset today, in quarantine or (once tracing started) free
+            if (!is_case && (onset == today))
+            {
+                if (
+                    onset_in_quarantine &&
+                    (m->get_status_start_of_day(agent) == quarantined_status)
+                )
+                    is_case = true;
+                else if (
+                    after_started.is_set() && tracing_started &&
+                    (status == free_status) &&
+                    (m->runif() < after_started.eval(agent, *m))
+                )
+                {
+                    is_case = true;
+                    isolate_if_on(agent, m);
+                }
+            }
+
+        }
+
+        if (!is_case && entering_now)
+            is_case = true;
+
+        if (is_case)
+            add_case(agent, m);
+
+    }
+
+    if (cases.empty())
+        return;
+
+    // 2. Who each case finds, then 3. acting on each agent found once
+    int everyone_days = -1;
+    for (const auto & c : cases)
+    {
+        trace(c, m);
+        if (everyone_period.is_set())
+            everyone_days = std::max(everyone_days, quarantine_days(
+                everyone_period.eval(m->get_agent(c.agent), *m)
+            ));
+    }
+
+    if (everyone_days >= 0)
+        for (size_t id = 0u; id < m->size(); ++id)
+            find(id, TraceScope::everyone, everyone_days);
+
+    act(m);
+
+    tracing_started = true;
+
+}
+
+inline Statuses public_health_statuses(
+    const Model & model,
+    const PublicHealth & spec
+)
+{
+
+    const int onset = spec.onset.resolve(
+        *model.get_natural_history(model.disease_id(spec.disease))
+    );
+
+    Statuses s;
+    const int FREE         = s.add_status("Free");
+    const int QUARANTINED  = s.add_status("Quarantined");
+    const int ISOLATED     = s.add_status("Isolated");
+    const int HOSPITALIZED = s.add_status("Hospitalized");
+    s.set_contact(QUARANTINED, spec.quarantined);
+    s.set_contact(ISOLATED, spec.isolated);
+    s.set_contact(HOSPITALIZED, spec.hospitalized);
+
+    s.external(FREE, QUARANTINED, "Quarantined");
+    s.after(QUARANTINED, FREE, spec.quarantine_days).name("Quarantine ends");
+    s.external(FREE, ISOLATED, "Isolated");
+    s.external({FREE, QUARANTINED}, ISOLATED, "Onset in quarantine");
+    s.after(
+        ISOLATED, FREE,
+        Duration::fixed(spec.isolation_days).since(onset).of(spec.disease)
+    ).name("Isolation ends");
+
+    if (!spec.severe.empty())
+    {
+        s.external({FREE, QUARANTINED, ISOLATED}, HOSPITALIZED, "Admitted");
+        s.external(HOSPITALIZED, FREE, "Discharged");
+    }
+
+    return s;
+
+}
+
+inline void public_health_links(
+    Model & model,
+    const PublicHealth & spec
+)
+{
+
+    const int did = model.disease_id(spec.disease);
+    const NaturalHistory & nh = *model.get_natural_history(did);
+    const int quarantined = model.get_statuses()->stage_id("Quarantined");
+
+    // An onset in quarantine isolates
+    model.react(
+        Trigger::entered(spec.onset.resolve(nh)).of(spec.disease).was({quarantined}),
+        model.transition_id("Onset in quarantine")
+    );
+
+    if (spec.severe.empty())
+        return;
+
+    // Entering the severe stage admits; each way out of it discharges
+    const int severe = spec.severe.resolve(nh);
+    const int discharge = model.transition_id("Discharged");
+    model.react(
+        Trigger::entered(severe).of(spec.disease),
+        model.transition_id("Admitted")
+    );
+    model.react(
+        Trigger::entered(severe).of(spec.disease),
+        [](Agent & p, Model & m) { m.record_hospitalization(p); }
+    );
+    for (size_t t = 0u; t < nh.get_n_transitions(); ++t)
+    {
+        const auto & tr = nh.get_transition(static_cast< int >(t));
+        if (
+            (tr.kind == TransitionKind::infection) ||
+            !nh.is_source(static_cast< int >(t), severe)
+        )
+            continue;
+        if (tr.branch_to.empty() && (tr.to == severe))
+            continue;
+        if (
+            std::find(tr.branch_to.begin(), tr.branch_to.end(), severe) !=
+                tr.branch_to.end()
+        )
+            throw std::logic_error(
+                "public_health_links(): the transition \"" + tr.name +
+                "\" may stay in the severe stage, so leaving it is not a "
+                "discharge; give the severe stage only transitions that leave it."
+            );
+        model.react(
+            Trigger::fired(model.transition_id(tr.name, did)), discharge
+        );
+    }
+
+}
+
+inline void set_public_health(
+    Model & model,
+    const PublicHealth & spec
+)
+{
+    model.set_statuses(public_health_statuses(model, spec));
+    public_health_links(model, spec);
+}
+
+#endif
+/*//////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////
+
+ End of -./include/epiworld/globalevents/contacttracing-meat.hpp-
+
+////////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////*/
+
+
 
 /*//////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////
@@ -27023,8 +28231,9 @@ inline std::unique_ptr< Model > ModelRegistry::make_model(
  * update rules describe the course of infection; its layers describe who meets
  * whom (networks, mixing by group, or both; see `Model::add_layer()`). A model
  * can carry several viruses (`Model::add_virus()`), which share its states. The
- * models range from basic compartmental models to quarantine measures and
- * disease-specific implementations.
+ * models range from basic compartmental models to disease-specific
+ * implementations (quarantine and contact tracing are an intervention, see
+ * `InterventionContactTracing`).
  * 
  * **Implementation details:**
  * <a href="../impl/core-simulation-models.md">Core Simulation Models</a>,
@@ -27034,7 +28243,7 @@ inline std::unique_ptr< Model > ModelRegistry::make_model(
 /**
  * @defgroup basic_compartmental Basic Compartmental Models
  * @ingroup epi_models
- * @brief Fundamental compartmental models (SIS, SIR, SEIR, SEIR with quarantine)
+ * @brief Fundamental compartmental models (SIS, SIR, SEIR)
  * 
  * These are the foundational compartmental models in epidemiology that divide 
  * populations into distinct states based on disease status.
@@ -27108,7 +28317,6 @@ inline std::unique_ptr< Model > ModelRegistry::make_model(
  *   - Basic compartmental models (SIS, SIR, SEIR)
  *   - Models with death compartments (SIRD, SISD, SEIRD)
  *   - Logistic regression models (SIRLogit)
- *   - Quarantine models (SEIRQuarantine)
  *   - School-specific models (MeaslesSchool)
  *   - Disease-specific models (MeaslesMixing, MeaslesMixingRiskQuarantine)
  *   - Diffusion network models (DiffNet)
@@ -28816,472 +30024,6 @@ inline ModelDiffNet::ModelDiffNet(
 //////////////////////////////////////////////////////////////////////////////*/
 
 
-/*//////////////////////////////////////////////////////////////////////////////
-////////////////////////////////////////////////////////////////////////////////
-
- Start of -include/epiworld/models/seirquarantine.hpp-
-
-////////////////////////////////////////////////////////////////////////////////
-//////////////////////////////////////////////////////////////////////////////*/
-
-
-#ifndef EPIWORLD_MODELS_SEIRQUARANTINE_HPP
-#define EPIWORLD_MODELS_SEIRQUARANTINE_HPP
-
-// (already included include/epiworld/models/../model-bones.hpp)
-
-/**
- * @file seirquarantine.hpp
- * @brief A Susceptible-Exposed-Infected-Removed (SEIR) model
- *        with quarantine, isolation, and contact tracing
- */
-
-/**
- * @brief SEIR model with quarantine, isolation, and contact tracing
- *
- * ![Model Diagram](../assets/img/seirquarantine.png)
- *
- * @details An SEIR model whose contacts come from its layers, of any kind
- * (see `Model::add_layer()`): networks, mixing by group, or both. Each agent
- * has a stage of the disease and a status:
- *
- * - Stages (the virus's natural history): Susceptible, Exposed (latent),
- *   Infected (infectious), Severe (needs hospital care), Recovered. Infected
- *   agents recover or become severe (competing daily rates); severe ones
- *   recover at rate 1 / "Hospitalization period".
- * - Statuses (the model's): Free, Quarantined, Isolated, Hospitalized. The
- *   last three take the agent out of every layer.
- *
- * Every day, the quarantine process (a global event):
- *
- * 1. detects each free infected agent with probability 1 / "Detection delay",
- *    from the day after its onset (a negative delay disables detection, 0
- *    detects on the first day possible); a detected
- *    agent willing to isolate is isolated ("Isolated", if "Isolation period"
- *    is not negative);
- * 2. traces the contacts of the detected agents in every layer's log (the
- *    model turns tracing on at reset), within "Contact tracing window" days,
- *    each found with probability "Contact tracing probability". A free
- *    contact without a tool for the model's disease who is willing to
- *    quarantine is quarantined if susceptible or exposed ("Quarantined"), or
- *    isolated if infected and willing to isolate ("Isolated").
- *
- * Declared rules:
- *
- * - Quarantine ends "Quarantine period" days after it starts.
- * - Isolation ends "Isolation period" days after the onset (entering
- *   Infected), whatever the stage then.
- * - An agent quarantined at the start of the day of its onset is isolated
- *   that day ("Onset in quarantine").
- * - Entering Severe admits the agent ("Admitted", recorded as a
- *   hospitalization); leaving it discharges the agent ("Discharged").
- *
- * **With several diseases** (see `Model::add_virus()`), detection, tracing
- * and the declared rules follow the model's own disease (the first): an
- * agent sick with another disease is not detected, and a traced contact is
- * judged by its stage in the model's disease. Quarantine and isolation still
- * take the agent out of every layer, so they stop the other diseases'
- * contacts too.
- *
- * **Implementation details:**
- * <a href="../impl/quarantine-isolation-and-contact-tracing.md">Quarantine, Isolation, and Contact Tracing</a>
- *
- * @ingroup basic_compartmental
- */
-class ModelSEIRQuarantine : public Model
-{
-private:
-
-    // Data about the quarantine process
-    std::vector< bool > quarantine_willingness; ///< Indicator
-    std::vector< bool > isolation_willingness; ///< Indicator for isolation willingness
-    std::vector< size_t > agent_quarantine_triggered; ///< Whether the quarantine process has started
-
-    static void _quarantine_process(Model * m);
-
-public:
-
-    // Stages
-    static constexpr int SUSCEPTIBLE = 0;
-    static constexpr int EXPOSED     = 1;
-    static constexpr int INFECTED    = 2;
-    static constexpr int SEVERE      = 3;
-    static constexpr int RECOVERED   = 4;
-
-    // Statuses
-    static constexpr int FREE         = 0;
-    static constexpr int QUARANTINED  = 1;
-    static constexpr int ISOLATED     = 2;
-    static constexpr int HOSPITALIZED = 3;
-
-    static const size_t QUARANTINE_PROCESS_INACTIVE = 0u;
-    static const size_t QUARANTINE_PROCESS_ACTIVE   = 1u;
-    static const size_t QUARANTINE_PROCESS_DONE     = 2u;
-
-    ModelSEIRQuarantine() = delete;
-
-    /**
-     * @param vname Name of the virus.
-     * @param n Number of agents.
-     * @param prevalence Initial share of infected (exposed) agents.
-     * @param transmission_prob Probability of transmission per contact.
-     * @param latent_period Mean latent period (days; geometric).
-     * @param recovery_rate Daily probability of recovery while infected.
-     * @param hospitalization_rate Daily probability of becoming severe.
-     * @param hospitalization_period Mean days severe (in hospital).
-     * @param detection_delay Mean days until an infected agent is detected
-     * (negative: never; 0: at once).
-     * @param quarantine_period Days of quarantine (negative: no quarantine).
-     * @param quarantine_willingness Share of agents willing to quarantine.
-     * @param isolation_willingness Share of agents willing to isolate.
-     * @param isolation_period Days of isolation from the onset (negative: no
-     * isolation).
-     * @param contact_tracing_prob Probability that a contact is traced.
-     * @param contact_tracing_window Days back the contacts are traced.
-     */
-    ModelSEIRQuarantine(
-        const std::string & vname,
-        epiworld_fast_uint n,
-        epiworld_double prevalence,
-        epiworld_double transmission_prob,
-        epiworld_double latent_period,
-        epiworld_double recovery_rate,
-        epiworld_double hospitalization_rate,
-        epiworld_double hospitalization_period,
-        // Policy parameters
-        epiworld_double detection_delay,
-        epiworld_fast_int quarantine_period,
-        epiworld_double quarantine_willingness,
-        epiworld_double isolation_willingness,
-        epiworld_fast_int isolation_period,
-        epiworld_double contact_tracing_prob = 1.0,
-        epiworld_fast_uint contact_tracing_window = 4u
-    );
-
-    void reset() override;
-    std::unique_ptr< Model > clone_ptr() override;
-
-    std::vector< size_t > get_agent_quarantine_triggered() const
-    {
-        return agent_quarantine_triggered;
-    };
-
-    std::vector< bool > get_quarantine_willingness() const
-    {
-        return quarantine_willingness;
-    };
-
-    std::vector< bool > get_isolation_willingness() const
-    {
-        return isolation_willingness;
-    };
-
-
-    /// This model's entry in a `ModelRegistry`: arguments and builder
-    static ModelInfo model_info();
-};
-
-inline void ModelSEIRQuarantine::reset()
-{
-
-    // The quarantine process reads the contacts of every layer
-    for (size_t i = 0u; i < this->get_n_layers(); ++i)
-        if (!this->get_layer(i).is_tracing())
-            this->get_layer(i).enable_tracing();
-
-    Model::reset();
-
-    // Who is willing to quarantine, and to isolate (drawn once per run)
-    quarantine_willingness.assign(this->size(), false);
-    isolation_willingness.assign(this->size(), false);
-    for (size_t idx = 0; idx < quarantine_willingness.size(); ++idx)
-    {
-        quarantine_willingness[idx] =
-            this->runif() < EPI_PAR(this, "Quarantine willingness");
-        isolation_willingness[idx] =
-            this->runif() < EPI_PAR(this, "Isolation willingness");
-    }
-
-    agent_quarantine_triggered.assign(this->size(), 0u);
-
-    return;
-
-}
-
-inline std::unique_ptr<Model> ModelSEIRQuarantine::clone_ptr()
-{
-    return std::make_unique<ModelSEIRQuarantine>(*this);
-}
-
-inline void ModelSEIRQuarantine::_quarantine_process(Model * m)
-{
-
-    auto * model = model_cast<ModelSEIRQuarantine>(m);
-    const int isolated = m->transition_id("Isolated");
-    const int quarantined = m->transition_id("Quarantined");
-    const bool isolation_on = EPI_PAR(m, "Isolation period") >= 0;
-
-    // 1. Detection of the free infected agents
-    const epiworld_double delay = EPI_PAR(m, "Detection delay");
-    if (delay >= 0.0)
-    {
-
-        for (auto & p : m->get_agents())
-        {
-
-            // From the day after the onset: its contacts as an infectious
-            // agent are in the logs by then
-            const size_t id = static_cast< size_t >(p.get_id());
-            if (
-                (m->get_stage(p, 0) != INFECTED) || (m->get_status(p) != FREE) ||
-                (model->agent_quarantine_triggered[id] != QUARANTINE_PROCESS_INACTIVE) ||
-                (m->get_stage_entered(id, INFECTED, 0) >= m->today())
-            )
-                continue;
-
-            if ((delay > 0.0) && (m->runif() >= 1.0 / delay))
-                continue;
-
-            model->agent_quarantine_triggered[p.get_id()] = QUARANTINE_PROCESS_ACTIVE;
-            if (isolation_on && model->isolation_willingness[p.get_id()])
-                m->fire(isolated, p);
-
-        }
-
-    }
-
-    // 2. Contact tracing from the detected agents
-    for (size_t agent_i = 0u; agent_i < m->size(); ++agent_i)
-    {
-
-        if (model->agent_quarantine_triggered[agent_i] != QUARANTINE_PROCESS_ACTIVE)
-            continue;
-
-        model->agent_quarantine_triggered[agent_i] = QUARANTINE_PROCESS_DONE;
-
-        if (EPI_PAR(m, "Quarantine period") < 0)
-            continue;
-
-        const auto success_rate = EPI_PAR(m, "Contact tracing probability");
-        const auto days_prior = EPI_PAR(m, "Contact tracing window");
-
-        // The contacts in the log of every traced layer, in the order the
-        // layers were added (a log keeps each agent's last contacts only)
-        for (size_t layer_i = 0u; layer_i < m->get_n_layers(); ++layer_i)
-        {
-
-            auto & layer = m->get_layer(layer_i);
-            if (!layer.is_tracing())
-                continue;
-
-            auto & ct = layer.get_tracing();
-            const size_t n_contacts = std::min(
-                ct.get_n_contacts(agent_i), ct.get_max_contacts()
-            );
-
-            for (size_t contact_i = 0u; contact_i < n_contacts; ++contact_i)
-            {
-
-                if (m->runif() > success_rate)
-                    continue;
-
-                auto [contact_id, contact_date] = ct.get_contact(agent_i, contact_i);
-
-                if ((static_cast< double >(m->today()) -
-                    static_cast< double >(contact_date)) > days_prior)
-                    continue;
-
-                auto & agent = m->get_agent(contact_id);
-                const int s = m->get_stage(agent, 0);
-                if ((m->get_status(agent) != FREE) || (s > INFECTED))
-                    continue;
-
-                // Agents with a tool for the model's disease are not
-                // quarantined
-                bool protected_ = false;
-                for (size_t k = 0u; (k < agent.get_n_tools()) && !protected_; ++k)
-                    protected_ = agent.get_tool(static_cast< int >(k))->targets(
-                        m->get_virus(0u)
-                    );
-                if (protected_)
-                    continue;
-
-                if (!model->quarantine_willingness[contact_id])
-                    continue;
-
-                if (s != INFECTED)
-                    m->fire(quarantined, agent);
-                else if (isolation_on && model->isolation_willingness[contact_id])
-                    m->fire(isolated, agent);
-
-            }
-
-        }
-
-    }
-
-}
-
-inline ModelSEIRQuarantine::ModelSEIRQuarantine(
-    const std::string & vname,
-    epiworld_fast_uint n,
-    epiworld_double prevalence,
-    epiworld_double transmission_prob,
-    epiworld_double latent_period,
-    epiworld_double recovery_rate,
-    epiworld_double hospitalization_rate,
-    epiworld_double hospitalization_period,
-    // Policy parameters
-    epiworld_double detection_delay,
-    epiworld_fast_int quarantine_period,
-    epiworld_double quarantine_willingness,
-    epiworld_double isolation_willingness,
-    epiworld_fast_int isolation_period,
-    epiworld_double contact_tracing_prob,
-    epiworld_fast_uint contact_tracing_window
-    )
-{
-
-    this->set_population_size(n);
-
-    this->add_param(transmission_prob, "Transmission probability");
-    this->add_param(recovery_rate, "Recovery rate");
-    this->add_param(latent_period, "Latent period");
-    this->add_param(hospitalization_rate, "Hospitalization rate");
-    this->add_param(hospitalization_period, "Hospitalization period");
-    this->add_param(detection_delay, "Detection delay");
-    this->add_param(quarantine_period, "Quarantine period");
-    this->add_param(quarantine_willingness, "Quarantine willingness");
-    this->add_param(isolation_willingness, "Isolation willingness");
-    this->add_param(isolation_period, "Isolation period");
-    this->add_param(contact_tracing_prob, "Contact tracing probability");
-    this->add_param(contact_tracing_window, "Contact tracing window");
-
-    // The disease
-    Virus virus(vname);
-    virus.add_stage("Susceptible");
-    virus.add_stage("Exposed", stage::carrier);
-    virus.add_stage("Infected", stage::infectious);
-    virus.add_stage("Severe", stage::carrier);
-    virus.add_stage("Recovered");
-    virus.infection(SUSCEPTIBLE, EXPOSED, "Transmission probability");
-    virus.after(EXPOSED, INFECTED, Duration::geometric("Latent period"));
-    virus.rate(INFECTED, RECOVERED, "Recovery rate").effect(Effect::recovery);
-    virus.rate(INFECTED, SEVERE, "Hospitalization rate");
-    const int out_severe =
-        virus.rate(SEVERE, RECOVERED, Value::inverse("Hospitalization period"));
-    this->add_virus(virus, assign::share(prevalence));
-
-    // Where agents are
-    Statuses s;
-    s.add_status("Free");
-    s.add_status("Quarantined");
-    s.add_status("Isolated");
-    s.add_status("Hospitalized");
-    s.set_contact(QUARANTINED, 0.0);
-    s.set_contact(ISOLATED, 0.0);
-    s.set_contact(HOSPITALIZED, 0.0);
-
-    s.external(FREE, QUARANTINED, "Quarantined");
-    s.after(QUARANTINED, FREE, Duration::fixed("Quarantine period"))
-        .name("Quarantine ends");
-    s.external(FREE, ISOLATED, "Isolated");
-    const int onset_q = s.external({FREE, QUARANTINED}, ISOLATED, "Onset in quarantine");
-    s.after(
-        ISOLATED, FREE,
-        Duration::fixed("Isolation period").since(INFECTED).of(vname)
-    ).name("Isolation ends");
-    const int admit = s.external({FREE, QUARANTINED, ISOLATED}, HOSPITALIZED, "Admitted");
-    const int discharge = s.external(HOSPITALIZED, FREE, "Discharged");
-    this->set_statuses(std::move(s));
-
-    // How the two are linked (naming the disease, so the model can take
-    // another one)
-    this->react(Trigger::entered(INFECTED).of(vname).was({QUARANTINED}), onset_q);
-    this->react(Trigger::entered(SEVERE).of(vname), admit);
-    this->react(
-        Trigger::entered(SEVERE).of(vname),
-        [](Agent & p, Model & m) { m.record_hospitalization(p); }
-    );
-    this->react(Trigger::fired(out_severe), discharge);
-
-    this->add_globalevent(_quarantine_process, "Quarantine process");
-
-    this->set_name("SEIR with Quarantine");
-
-}
-
-inline ModelInfo ModelSEIRQuarantine::model_info()
-{
-
-    using uint_t = epiworld_fast_uint;
-    using int_t  = epiworld_fast_int;
-    const double inf = std::numeric_limits< double >::infinity();
-
-    return {"SEIRQuarantine",
-        "SEIR with hospitalization, isolation and quarantine",
-        "SEIR where detected cases are isolated and their contacts, traced "
-        "through the layers that trace, quarantined.",
-        "Disease",
-        {
-            ParamInfo::agents(10000),
-            ParamInfo::prevalence(0.01),
-            ParamInfo::probability("transmission_prob", "Transmission probability",
-                0.05, "Probability that a contact with an infected agent infects."),
-            ParamInfo::duration("latent_period", "Latent period", 7.0,
-                "Mean days in the exposed state (infected, not yet infectious)."),
-            ParamInfo::probability("recovery_rate", "Recovery rate", 0.14,
-                "Daily probability that an infected agent recovers."),
-            ParamInfo::probability("hospitalization_rate", "Hospitalization rate",
-                0.05, "Daily probability that an infected agent is hospitalized."),
-            ParamInfo::duration("hospitalization_period", "Hospitalization period",
-                7.0, "Average number of days in the hospital."),
-            {"detection_delay", "Detection delay", 3.0, -1.0, inf, false,
-                "Mean days before an infected agent is detected (0: at once; "
-                "negative: never)."},
-            ParamInfo::period("quarantine_period", "Quarantine period", 14.0,
-                "Days in quarantine for the contacts of a detected case "
-                "(negative: no quarantine)."),
-            ParamInfo::probability("quarantine_willingness",
-                "Quarantine willingness", 0.8,
-                "Probability that a contact complies with quarantine."),
-            ParamInfo::probability("isolation_willingness",
-                "Isolation willingness", 0.5,
-                "Probability that a detected case complies with isolation."),
-            ParamInfo::period("isolation_period", "Isolation period", 7.0,
-                "Days in isolation for a detected case (negative: no "
-                "isolation)."),
-            ParamInfo::probability("contact_tracing_prob",
-                "Contact tracing probability", 1.0,
-                "Probability that a contact is traced."),
-            ParamInfo::count("contact_tracing_window", "Contact tracing window",
-                4.0, "Days before detection whose contacts are traced.")
-        },
-        [](const ModelArgs & a) -> std::unique_ptr< Model > {
-            return std::make_unique< ModelSEIRQuarantine >(
-                a.virus_name(), static_cast< uint_t >(a("n")), a("prevalence"),
-                a("transmission_prob"), a("latent_period"), a("recovery_rate"),
-                a("hospitalization_rate"), a("hospitalization_period"),
-                a("detection_delay"),
-                static_cast< int_t >(a("quarantine_period")),
-                a("quarantine_willingness"), a("isolation_willingness"),
-                static_cast< int_t >(a("isolation_period")),
-                a("contact_tracing_prob"),
-                static_cast< uint_t >(a("contact_tracing_window"))
-            );
-        }};
-}
-
-#endif
-/*//////////////////////////////////////////////////////////////////////////////
-////////////////////////////////////////////////////////////////////////////////
-
- End of -include/epiworld/models/seirquarantine.hpp-
-
-////////////////////////////////////////////////////////////////////////////////
-//////////////////////////////////////////////////////////////////////////////*/
-
-
 
     /**
      * @brief Adds the core models to a model registry.
@@ -29299,7 +30041,6 @@ inline ModelInfo ModelSEIRQuarantine::model_info()
             .add(ModelSISD::model_info())
             .add(ModelSIRD::model_info())
             .add(ModelSEIRD::model_info())
-            .add(ModelSEIRQuarantine::model_info())
             .add(ModelSURV::model_info());
     }
 }

@@ -15,9 +15,7 @@ The following models are included:
 
 3. `models::ModelSEIR` SEIR
 
-4. `models::ModelSEIRQuarantine` SEIR with quarantine, isolation and contact tracing
-
-5. `models::ModelSURV` Surveillance
+4. `models::ModelSURV` Surveillance
 
 A model's natural history (its virus's stages and transitions, and in some
 models the agents' statuses) describes the course of infection; its layers

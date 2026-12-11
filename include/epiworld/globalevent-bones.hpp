@@ -34,6 +34,19 @@ public:
     virtual void operator()(Model * m, int day);
 
     /**
+     * @brief Settings the run needs from its first step.
+     *
+     * @details Called by `Model::reset()` before anything else is reset, in
+     * the order the events were added: the layers are reset after it, so an
+     * event that changes them (e.g., turning a layer's tracing on, which the
+     * layer must know when it starts the run) does it here. The default does
+     * nothing.
+     *
+     * @param m The model the event belongs to.
+     */
+    virtual void prepare(Model * m);
+
+    /**
      * @brief Prepare the event for a run.
      *
      * @details Called by `Model::reset()` at the end of every reset, i.e. once
