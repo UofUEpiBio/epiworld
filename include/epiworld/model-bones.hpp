@@ -1014,6 +1014,10 @@ public:
     /// The status of an agent.
     int get_status(const Agent & agent) const;
 
+    /// The status the agent had at the start of today (its status now if it
+    /// has not changed today).
+    int get_status_start_of_day(const Agent & agent) const;
+
     /**
      * @brief Sets the model's statuses (see `Statuses`): where agents are,
      * and the transitions between them. Between runs only.

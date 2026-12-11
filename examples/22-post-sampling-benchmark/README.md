@@ -12,7 +12,7 @@ Scenarios:
 - **U**: the same model, pushing on every day.
 - **S**: `ModelSIR` on a mixing layer with 10 equal groups (8 contacts a day within a group, 0.5 with each other group).
 - **E**: `ModelSEIR`, same layer.
-- **Q**: `ModelSEIRQuarantine`, same layer, which it traces for the quarantine process.
+- **Q**: SEIR with quarantine, isolation and contact tracing (the rebuild of `ModelSEIRQuarantine` in `examples/26-seir-quarantine`), same layer, which the contact-tracing intervention traces.
 - **M**: `ModelMeaslesMixing` with one group, 15 contacts a day, and quarantine and contact tracing on.
 
 For each cell, the program prints:

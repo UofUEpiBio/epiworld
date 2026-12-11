@@ -21,7 +21,8 @@ PACKAGES := \
 	22-post-sampling-benchmark \
 	23-layers \
 	24-transit \
-	25-ergm-rewirer
+	25-ergm-rewirer \
+	26-seir-quarantine
 	
 # Only with OpenMP
 ifneq ($(filter 1 yes true,$(WITH_OPENMP)),)

@@ -3,6 +3,7 @@
 #include "../../include/cli/cli.hpp"
 #include "../../include/bench/bench.hpp"
 #include "../../include/stats/stats.hpp"
+#include "../26-seir-quarantine/seir_quarantine.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -30,7 +31,8 @@ using namespace epiworld;
 // S: ModelSIR on a mixing layer, 10 equal groups (8 contacts a day within a
 //    group, 0.5 with each other group).
 // E: ModelSEIR, same layer.
-// Q: ModelSEIRQuarantine, same layer, traced for the quarantine process.
+// Q: SEIR with quarantine (examples/26-seir-quarantine), same layer, traced
+//    by the contact-tracing intervention.
 // M: ModelMeaslesMixing, one group, 15 contacts a day, quarantine and contact
 //    tracing on (specialized one- and two-pool samplers).
 //
@@ -163,8 +165,10 @@ static bench::Timing run_scenario(const std::string & scen, size_t n, const Opti
 
     if (scen == "Q")
     {
-        epimodels::ModelSEIRQuarantine model(
-            "Benchmark pathogen", static_cast< epiworld_fast_uint >(n),
+        Model model(static_cast< size_t >(n));
+        SEIRQuarantine::build(
+            model,
+            "Benchmark pathogen",
             prevalence, 0.05, 4.0, 0.2,
             0.05, // Hospitalization rate
             5.0,  // Hospitalization period
@@ -180,8 +184,8 @@ static bench::Timing run_scenario(const std::string & scen, size_t n, const Opti
         // free or quarantined
         return bench::time_runs(
             model, o.days, o.reps,
-            {model.SUSCEPTIBLE * 4 + model.FREE,
-             model.SUSCEPTIBLE * 4 + model.QUARANTINED}
+            {SEIRQuarantine::SUSCEPTIBLE * 4 + SEIRQuarantine::FREE,
+             SEIRQuarantine::SUSCEPTIBLE * 4 + SEIRQuarantine::QUARANTINED}
         );
     }
 

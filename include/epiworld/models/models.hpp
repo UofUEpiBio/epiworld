@@ -10,8 +10,9 @@
  * update rules describe the course of infection; its layers describe who meets
  * whom (networks, mixing by group, or both; see `Model::add_layer()`). A model
  * can carry several viruses (`Model::add_virus()`), which share its states. The
- * models range from basic compartmental models to quarantine measures and
- * disease-specific implementations.
+ * models range from basic compartmental models to disease-specific
+ * implementations (quarantine and contact tracing are an intervention, see
+ * `InterventionContactTracing`).
  * 
  * **Implementation details:**
  * <a href="../impl/core-simulation-models.md">Core Simulation Models</a>,
@@ -21,7 +22,7 @@
 /**
  * @defgroup basic_compartmental Basic Compartmental Models
  * @ingroup epi_models
- * @brief Fundamental compartmental models (SIS, SIR, SEIR, SEIR with quarantine)
+ * @brief Fundamental compartmental models (SIS, SIR, SEIR)
  * 
  * These are the foundational compartmental models in epidemiology that divide 
  * populations into distinct states based on disease status.
@@ -95,7 +96,6 @@
  *   - Basic compartmental models (SIS, SIR, SEIR)
  *   - Models with death compartments (SIRD, SISD, SEIRD)
  *   - Logistic regression models (SIRLogit)
- *   - Quarantine models (SEIRQuarantine)
  *   - School-specific models (MeaslesSchool)
  *   - Disease-specific models (MeaslesMixing, MeaslesMixingRiskQuarantine)
  *   - Diffusion network models (DiffNet)
@@ -116,7 +116,6 @@ namespace epimodels {
     #include "seird.hpp"
     #include "sirlogit.hpp"
     #include "diffnet.hpp"
-    #include "seirquarantine.hpp"
 
     /**
      * @brief Adds the core models to a model registry.
@@ -134,7 +133,6 @@ namespace epimodels {
             .add(ModelSISD::model_info())
             .add(ModelSIRD::model_info())
             .add(ModelSEIRD::model_info())
-            .add(ModelSEIRQuarantine::model_info())
             .add(ModelSURV::model_info());
     }
 }
