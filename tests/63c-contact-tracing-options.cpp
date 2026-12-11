@@ -349,6 +349,36 @@ EPIWORLD_TEST_CASE("Contact tracing: options", "[contact-tracing-options]") {
         REQUIRE(r.quarantined_total[2] == 0);
     }
 
+    // A detected case (day 2, the day after its onset) entering Severe (day
+    // 3) is a case again
+    {
+        const auto r = run_options(Seeds{{{0u, 1}}, 2}, ring, [](auto & ct) {
+            base(ct);
+            ct.case_on_entering("Severe")
+                .trace_contacts(7, 4, TraceWindow::since_detection);
+        });
+        REQUIRE(r.cases[2] == std::vector< std::pair< size_t, int > >{{0u, 1}});
+        REQUIRE(r.cases[3] == std::vector< std::pair< size_t, int > >{{0u, 1}});
+    }
+
+    // -- A scope's period is the case's ----------------------------------------------
+    // 5 days for agent 0's contacts, though the function gives them -1
+    {
+        const auto r = run_options(Seeds{{{0u, 1}}}, ring, [](auto & ct) {
+            base(ct);
+            ct.trace_contacts(
+                Value([](Agent & p, Model &) -> epiworld_double {
+                    return (p.get_id() == 0) ? 5.0 : -1.0;
+                }),
+                4,
+                TraceWindow::since_detection
+            );
+        });
+        REQUIRE(r.at(QUARANTINED, 2) == Ids{1u, 39u});
+        REQUIRE(r.last_quarantined(1u) == 6);
+        REQUIRE(r.last_quarantined(39u) == 6);
+    }
+
     // -- When detection starts, and whether it needs isolation --------------------
     // From the onset day (day 1) or the day after; with isolation off (a
     // negative period) the agent is detected but not isolated, unless

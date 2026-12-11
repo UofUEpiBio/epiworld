@@ -77,13 +77,14 @@ struct ContactTracingCase {
  *    is considered infectious (`infectious_since()`; default: the onset),
  *    for interventions that read it (`get_cases()`);
  * 2. **traces**, case after case, who is found, by the scopes that are on
- *    (each has its own quarantine period; a negative period turns the scope
- *    off): the case's group in a mixing layer (`trace_group()`), the case's
+ *    (each has its own quarantine period, evaluated for the case; a
+ *    negative period turns the scope off): the case's group in a mixing layer (`trace_group()`), the case's
  *    contacts in the logs of the traced layers (`trace_contacts()`), and
  *    everyone (`trace_everyone()`). The contacts of a case are drawn in this
  *    order: found with the success probability, then the window, and the
  *    agent's filters come when acting. An agent found by several scopes or
- *    cases has the highest scope: group over contacts over everyone;
+ *    cases has the highest scope (group over contacts over everyone) and,
+ *    among the cases that found it by that scope, the longest period;
  * 3. **acts** on each agent found, once: a free agent in one of the
  *    `quarantine_stages()` that is not exempt (`exempt_tools()`,
  *    `exempt_if_protected()`) and willing (`quarantine_willingness()`) is
@@ -178,12 +179,13 @@ private:
     std::vector< ContactTracingCase > cases;
     bool tracing_started = false;
     std::vector< int > found_scope;    ///< Highest scope that found the agent (-1: none)
+    std::vector< int > found_period;   ///< That scope's period, from the case that found it
     std::vector< size_t > found;       ///< Agents found today, in order
 
     void check(const Model & model) const;
     void isolate_if_on(Agent & agent, Model * model);
     void add_case(Agent & agent, Model * model);
-    void find(size_t id, TraceScope scope);
+    void find(size_t id, TraceScope scope, int days);
     void trace(const ContactTracingCase & c, Model * model);
     void act(Model * model);
     bool is_exempt(Agent & agent, Model * model) const;
@@ -210,7 +212,8 @@ public:
     /// Detection by the delay needs isolation on (`isolation_period()` not
     /// negative).
     InterventionContactTracing & detection_needs_isolation(bool yes = true);
-    /// An agent entering `stage` (that day) is a case.
+    /// An agent entering `stage` (that day) is a case, even if its infection
+    /// was detected before.
     InterventionContactTracing & case_on_entering(StageRef stage);
     /// An agent entering the detected stage while quarantined is a case.
     InterventionContactTracing & case_on_onset_in_quarantine(bool yes = true);

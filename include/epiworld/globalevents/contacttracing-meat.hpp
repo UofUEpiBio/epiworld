@@ -288,6 +288,7 @@ inline void InterventionContactTracing::reset(Model * m)
     case_episode.assign(n, 0);
     period.assign(n, -1);
     found_scope.assign(n, -1);
+    found_period.assign(n, -1);
     found.clear();
     cases.clear();
     tracing_started = false;
@@ -337,11 +338,20 @@ inline void InterventionContactTracing::add_case(
     });
 }
 
-inline void InterventionContactTracing::find(size_t id, TraceScope scope)
+inline void InterventionContactTracing::find(
+    size_t id,
+    TraceScope scope,
+    int days
+)
 {
+    const int sc = static_cast< int >(scope);
     if (found_scope[id] < 0)
         found.push_back(id);
-    found_scope[id] = std::max(found_scope[id], static_cast< int >(scope));
+    if (sc > found_scope[id])
+        found_period[id] = days;
+    else if (sc == found_scope[id])
+        found_period[id] = std::max(found_period[id], days);
+    found_scope[id] = std::max(found_scope[id], sc);
 }
 
 inline void InterventionContactTracing::trace(
@@ -352,8 +362,14 @@ inline void InterventionContactTracing::trace(
 
     Agent & agent = model->get_agent(c.agent);
 
+    // Each scope's period is the case's (negative: the scope is off)
+    const auto days_of = [&](const Value & v) {
+        return static_cast< int >(std::lround(v.eval(agent, *model)));
+    };
+
     // The case's group
-    if (!group_layer.empty() && (group_period.eval(agent, *model) >= 0.0))
+    const int group_days = group_layer.empty() ? -1 : days_of(group_period);
+    if (group_days >= 0)
     {
         const auto & mixing = static_cast< const layer::Mixing & >(
             model->get_layer(group_layer)
@@ -361,11 +377,12 @@ inline void InterventionContactTracing::trace(
         const size_t g = mixing.get_group(c.agent);
         if (g != layer::Mixing::NO_GROUP)
             for (size_t member : mixing.members_of(g))
-                find(member, TraceScope::group);
+                find(member, TraceScope::group, group_days);
     }
 
     // The case's contacts: the success draw, then the window
-    if (contacts && (contacts->period.eval(agent, *model) >= 0.0))
+    const int contact_days = contacts ? days_of(contacts->period) : -1;
+    if (contact_days >= 0)
     {
 
         const epiworld_double success = contacts->success.eval(agent, *model);
@@ -397,7 +414,7 @@ inline void InterventionContactTracing::trace(
                 if (days > window)
                     continue;
 
-                find(contact_id, TraceScope::contacts);
+                find(contact_id, TraceScope::contacts, contact_days);
 
             }
 
@@ -434,7 +451,6 @@ inline void InterventionContactTracing::act(Model * model)
     for (size_t id : found)
     {
 
-        const int scope = found_scope[id];
         found_scope[id] = -1;
 
         Agent & agent = model->get_agent(id);
@@ -470,11 +486,7 @@ inline void InterventionContactTracing::act(Model * model)
             continue;
         }
 
-        const Value & days = (scope == static_cast< int >(TraceScope::group)) ?
-            group_period :
-            ((scope == static_cast< int >(TraceScope::contacts)) ?
-                contacts->period : everyone_period);
-        period[id] = static_cast< int >(std::lround(days.eval(agent, *model)));
+        period[id] = found_period[id];
         model->fire(tr_quarantined, agent);
 
     }
@@ -504,12 +516,14 @@ inline void InterventionContactTracing::operator()(Model * m, int)
         if (!in_detected && !entering_now)
             continue;
 
-        // One case per infection
-        if (case_episode[id] == m->get_episode(id, did))
+        // One detection per infection; entering a trigger stage is a case
+        // each time
+        const bool detected_before = case_episode[id] == m->get_episode(id, did);
+        if (!entering_now && (detected_before || !in_detected))
             continue;
 
         bool is_case = false;
-        if (in_detected)
+        if (in_detected && !detected_before)
         {
 
             const int status = m->get_status(agent);
@@ -563,19 +577,19 @@ inline void InterventionContactTracing::operator()(Model * m, int)
         return;
 
     // 2. Who each case finds, then 3. acting on each agent found once
-    bool everyone = false;
+    int everyone_days = -1;
     for (const auto & c : cases)
     {
         trace(c, m);
-        everyone = everyone || (
-            everyone_period.is_set() &&
-            (everyone_period.eval(m->get_agent(c.agent), *m) >= 0.0)
-        );
+        if (everyone_period.is_set())
+            everyone_days = std::max(everyone_days, static_cast< int >(
+                std::lround(everyone_period.eval(m->get_agent(c.agent), *m))
+            ));
     }
 
-    if (everyone)
+    if (everyone_days >= 0)
         for (size_t id = 0u; id < m->size(); ++id)
-            find(id, TraceScope::everyone);
+            find(id, TraceScope::everyone, everyone_days);
 
     act(m);
 
@@ -655,12 +669,23 @@ inline void public_health_links(
     {
         const auto & tr = nh.get_transition(static_cast< int >(t));
         if (
-            (tr.kind != TransitionKind::infection) &&
-            nh.is_source(static_cast< int >(t), severe)
+            (tr.kind == TransitionKind::infection) ||
+            !nh.is_source(static_cast< int >(t), severe) ||
+            (tr.to == severe)
         )
-            model.react(
-                Trigger::fired(model.transition_id(tr.name, did)), discharge
+            continue;
+        if (
+            std::find(tr.branch_to.begin(), tr.branch_to.end(), severe) !=
+                tr.branch_to.end()
+        )
+            throw std::logic_error(
+                "public_health_links(): the transition \"" + tr.name +
+                "\" may stay in the severe stage, so leaving it is not a "
+                "discharge; give the severe stage only transitions that leave it."
             );
+        model.react(
+            Trigger::fired(model.transition_id(tr.name, did)), discharge
+        );
     }
 
 }
