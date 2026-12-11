@@ -27425,6 +27425,12 @@ inline void InterventionContactTracing::add_case(
     });
 }
 
+/// A period in whole days; any negative value is -1 (the scope is off)
+inline int quarantine_days(epiworld_double days)
+{
+    return (days < 0.0) ? -1 : static_cast< int >(std::lround(days));
+}
+
 inline void InterventionContactTracing::find(
     size_t id,
     TraceScope scope,
@@ -27451,7 +27457,7 @@ inline void InterventionContactTracing::trace(
 
     // Each scope's period is the case's (negative: the scope is off)
     const auto days_of = [&](const Value & v) {
-        return static_cast< int >(std::lround(v.eval(agent, *model)));
+        return quarantine_days(v.eval(agent, *model));
     };
 
     // The case's group
@@ -27669,8 +27675,8 @@ inline void InterventionContactTracing::operator()(Model * m, int)
     {
         trace(c, m);
         if (everyone_period.is_set())
-            everyone_days = std::max(everyone_days, static_cast< int >(
-                std::lround(everyone_period.eval(m->get_agent(c.agent), *m))
+            everyone_days = std::max(everyone_days, quarantine_days(
+                everyone_period.eval(m->get_agent(c.agent), *m)
             ));
     }
 
@@ -27757,9 +27763,10 @@ inline void public_health_links(
         const auto & tr = nh.get_transition(static_cast< int >(t));
         if (
             (tr.kind == TransitionKind::infection) ||
-            !nh.is_source(static_cast< int >(t), severe) ||
-            (tr.to == severe)
+            !nh.is_source(static_cast< int >(t), severe)
         )
+            continue;
+        if (tr.branch_to.empty() && (tr.to == severe))
             continue;
         if (
             std::find(tr.branch_to.begin(), tr.branch_to.end(), severe) !=
